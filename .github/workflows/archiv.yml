@@ -1,0 +1,32 @@
+name: Archiv
+
+# Legt die nachgebauten älteren Versionen (1.0.0 bis 1.2.0) als dauerhaftes Release ab.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  archiv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pakete holen und als Release ablegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p dl
+          for pair in "48358805206:1.0.0" "48358893749:1.1.0" "48358975623:1.2.0"; do
+            id="${pair%%:*}"; v="${pair##*:}"
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n "Abbassy-Mac-v$v" -D "dl/$v"
+          done
+          ls -R dl
+          gh release delete archiv --yes --cleanup-tag 2>/dev/null || true
+          gh release create archiv dl/*/*.zip \
+            --target "$GITHUB_SHA" \
+            --title "Archiv: frühere Versionen 1.0.0 bis 1.2.0" \
+            --notes "Nachträglich aus den damaligen Ständen neu gebaut (Inhalt wie damals). 1.0.0 = erste Version (Commit af05ffa), 1.1.0 = Connector und Kanäle (9b94c9d), 1.2.0 = Profile teilen (ffef352). Änderungsliste: CHANGELOG.md."
