@@ -336,6 +336,8 @@ int main (int argc, char** argv)
     {
         proc.activeTab = tab;
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        if (auto* ae = dynamic_cast<AbbassyEditor*> (ed.get()))
+            ae->appearAfterSeconds = 0.0;   // im Test sofort anzeigen (sonst erst nach 12 s Stabilität)
         ed->setBounds (0, 0, 1200, 780);
         if (tab == 2)
         {
@@ -359,6 +361,17 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (file);
         png.writeImageToStream (img, os);
         check (file.getSize() > 5000, "Screenshot geschrieben: " + file.getFileName());
+        if (tab == 1)
+        {
+            ed->setBounds (0, 0, 1120, 680);
+            pump (100);
+            auto small = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            const auto sf = out.getChildFile ("ui_small.png");
+            sf.deleteFile();
+            juce::FileOutputStream so (sf);
+            png.writeImageToStream (small, so);
+            check (sf.getSize() > 5000, "Screenshot kleines Fenster 1120x680");
+        }
     }
 
     // --- Kanäle: Daten eines Abbassy Connectors aus einem zweiten Prozess (nur mit --channels) --------------

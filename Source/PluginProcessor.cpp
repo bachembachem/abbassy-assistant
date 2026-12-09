@@ -164,6 +164,7 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (auto pos = ph->getPosition())
         {
             const bool playing = pos->getIsPlaying();
+            hostPlaying = playing;
             if (const auto bpm = pos->getBpm())
                 hostBpm = *bpm;
             if (playing && ! wasPlaying && autoReset.load())
@@ -417,6 +418,10 @@ void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("targetSong", selectedTargetSong);
     xml.setAttribute ("tab", activeTab);
     xml.setAttribute ("autoReset", autoReset.load());
+    xml.setAttribute ("showTarget", showTarget.load());
+    xml.setAttribute ("showMine", showMine.load());
+    xml.setAttribute ("showLive", showLive.load());
+    xml.setAttribute ("freezeAdvice", freezeAdvice.load());
     xml.setAttribute ("match", matchLoudness.load());
     xml.setAttribute ("trim", (double) refTrimDb.load());
     xml.setAttribute ("loop", refLoop.load());
@@ -457,6 +462,10 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
     selectedTargetSong = xml->getIntAttribute ("targetSong", -1);
     activeTab = xml->getIntAttribute ("tab", 0);
     // Ältere Stände (vor 1.4.0) hatten "von vorn messen" an; ab jetzt läuft die Messung gleitend weiter
+    showTarget = xml->getBoolAttribute ("showTarget", true);
+    showMine = xml->getBoolAttribute ("showMine", true);
+    showLive = xml->getBoolAttribute ("showLive", true);
+    freezeAdvice = xml->getBoolAttribute ("freezeAdvice", false);
     autoReset = xml->getIntAttribute ("stateVersion", 1) >= 2 ? xml->getBoolAttribute ("autoReset", false) : false;
     matchLoudness = xml->getBoolAttribute ("match", true);
     refTrimDb = (float) xml->getDoubleAttribute ("trim", 0.0);

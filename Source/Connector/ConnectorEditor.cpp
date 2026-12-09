@@ -9,6 +9,8 @@ using namespace ui;
 ConnectorEditor::ConnectorEditor (ConnectorProcessor& p) : juce::AudioProcessorEditor (&p), proc (p)
 {
     setLookAndFeel (&look);
+    setResizable (true, true);
+    setResizeLimits (400, 400, 900, 800);
     setSize (460, 420);
 
     {
@@ -188,7 +190,8 @@ void ConnectorEditor::paint (juce::Graphics& g)
     // Dieser Kanal stört den Mix: sanftes rotes Pulsieren
     if (problem > 0)
     {
-        const float phase = 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounterHiRes() * 0.0042f);
+        // Bei Stopp: kein Pulsieren, das Bild bleibt ruhig stehen, damit du siehst, was nicht stimmt
+        const float phase = proc.hostPlaying.load() ? 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounterHiRes() * 0.0042f) : 0.8f;
         const float a = (0.25f + 0.55f * phase) * (0.5f + 0.5f * (float) problem / 255.0f);
         g.setColour (bad.withAlpha (a));
         g.drawRect (getLocalBounds(), 3);

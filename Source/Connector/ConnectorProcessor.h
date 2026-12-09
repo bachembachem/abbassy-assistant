@@ -54,6 +54,7 @@ public:
     bool hubAvailable() const { return afg::Hub::get().available(); }
     bool assistantPresent() const;
     int slotIndex() const { return slot.load(); }
+    std::atomic<bool> hostPlaying { false };
     int problemLevel() const { return afg::Hub::get().problemOf (slot.load()); }   // 0 = alles gut
     void resetAnalysis() { resetRequested = true; }
 

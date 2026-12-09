@@ -3,6 +3,14 @@
 Schema: **Hauptversion.Neue Funktion.Fehlerkorrektur**, zum Beispiel 1.3.0 (neue Funktion) und 1.3.1 (nur Fehler behoben).
 Jede veröffentlichte Version steht unter *Releases* auf GitHub und bleibt dauerhaft zum Download erhalten.
 
+## 1.6.0
+- Frequenzbild: Zielbereich, Dein Mix und Jetzt (live) lassen sich per Klick auf die Legende ein- und ausschalten (wird im Projekt gespeichert). Das Live-Spektrum bewegt sich ruhiger.
+- Ruhige Vorschläge: erscheinen erst nach etwa 12 Sekunden stabiler Messung, bleiben danach stehen und behalten ihre Reihenfolge. Zahlen in einer Karte werden höchstens alle 30 Sekunden aktualisiert. Neuer Schalter "Vorschläge einfrieren".
+- Neue Karten: Überschrift ("Bass: EQ absenken"), darunter die Lösung in Farbe ("Bell -3,0 dB bei 80 Hz, Q 3,1"), darunter eine kurze Begründung. Ein (i) öffnet die ausführliche Begründung als Sprechblase direkt daneben.
+- Kanäle: statt "stört: Kompressor" steht jetzt "Kompressor anwenden" (entsprechend für EQ, Pegel, Sidechain, Hall/Delay).
+- Bei gestopptem Lied pulsiert nichts mehr: Assistant und Connector zeigen die roten Markierungen ruhig und unverändert an.
+- Fenstergröße: Assistant und Connector lassen sich am Eck kleiner und größer ziehen (Assistant ab 1120 x 680).
+
 ## 1.5.0
 - Fester Datenordner (Standard: Dokumente/Abbassy Assistant). Darin: `Messwerte/` (ein .afgprofile je Stil) und `Referenzsongs/<Stil>/` (Kopien deiner Songs). Neue Stile bekommen automatisch einen eigenen Unterordner.
 - "Songs hinzufügen" kopiert den Song in den Ordner des Stils (das Original bleibt unberührt) und misst die Kopie. Gleichnamige Dateien werden nie überschrieben.

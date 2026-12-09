@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <array>
@@ -24,8 +25,22 @@ public:
     // Live-Kurve (kPoints Werte, bereits geglättet) oder leer
     void setLive (const std::vector<float>& points, bool active) { live = points; liveActive = active; }
     void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < 3; ++i)
+            if (legendRect[i].contains (e.getPosition()))
+            {
+                shown[i] = ! shown[i];
+                if (onLegendChanged) onLegendChanged();
+                repaint();
+                return;
+            }
+    }
+    bool shown[3] = { true, true, true };      // Zielbereich, Mein Mix, Live
+    std::function<void()> onLegendChanged;
 
 private:
+    juce::Rectangle<int> legendRect[3];
     afg::Target target;
     afg::Report report;
     afg::Snapshot snap;
@@ -96,11 +111,14 @@ public:
     int heightFor (int width);
     void resized() override;
     void paint (juce::Graphics& g) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
     std::function<void()> onDone, onReject;
     afg::Advice advice;
 
 private:
+    bool hasMore() const;
+    juce::Rectangle<int> infoRect() const;
     void buildLayout (float width);
     juce::TextLayout layout;
     juce::TextButton doneButton { "Erledigt" }, rejectButton { "Nicht mein Stil" };
@@ -252,6 +270,17 @@ private:
     ChannelView channelView;
     std::vector<afg::ChannelInfo> channels;
     juce::TextButton resetButton { "Neu messen" };
+    juce::ToggleButton freezeButton { "Vorschläge einfrieren" };
+
+    // Ruhige Vorschläge: erscheinen erst, wenn sie ein paar Sekunden stabil da waren, und bleiben stehen
+    struct Held { afg::Advice shown, latest; double firstSeen = 0, lastSeen = 0, textUpdated = 0; bool isShown = false; long order = 0; };
+    std::map<std::string, Held> held;
+    long heldCounter = 0;
+public:
+    double appearAfterSeconds = 12.0;   // (Tests setzen 0)
+private:
+    std::vector<afg::Advice> frozenOutput;
+    std::vector<afg::Advice> stabilise (const std::vector<afg::Advice>& incoming);
     juce::ToggleButton autoResetButton { "Beim Start von vorn messen" };
 
     // Rechts

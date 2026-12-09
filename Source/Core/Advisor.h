@@ -19,6 +19,11 @@ struct Advice
     std::string action;   // kurze Anweisung
     std::string detail;   // exakte Einstellwerte (z. B. Kompressor: Threshold, Ratio, Attack ...), kann leer sein
     std::string why;      // Begründung
+    // Anzeige (wird von finishReport() aus den Feldern oben abgeleitet)
+    std::string headline; // kurze Überschrift, z. B. "Bass: EQ absenken"
+    std::string fix;      // die Lösung als eine Zeile, z. B. "Bell -3,0 dB bei 80 Hz, Q 3,1" (farbig)
+    std::string brief;    // Begründung kurz und einfach
+    std::string more;     // ausführliche Begründung (hinter dem (i))
     int slot = -1;        // Kanal (Platz im Hub), der geändert werden soll; -1 = keiner
     float severity = 0.0f;
     bool isGood = false;  // "passt" - nur zur Bestätigung

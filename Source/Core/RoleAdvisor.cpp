@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -568,6 +569,78 @@ void adviseEffects (Report& rep, const Snapshot& master, const std::vector<Chann
 }
 
 // ---------------------------------------------------------------------------------------------
+namespace
+{
+bool startsWith (const std::string& s, const char* p) { return s.rfind (p, 0) == 0; }
+
+std::string firstSentence (const std::string& s, size_t maxLen)
+{
+    size_t end = s.find (". ");
+    std::string out = end == std::string::npos ? s : s.substr (0, end + 1);
+    if (out.size() > maxLen)
+    {
+        out.resize (maxLen);
+        const auto sp = out.find_last_of (' ');
+        if (sp != std::string::npos && sp > maxLen / 2)
+            out.resize (sp);
+        out += "...";
+    }
+    return out;
+}
+
+void polish (Advice& a)
+{
+    a.headline = a.action;
+    a.fix.clear();
+    a.more = a.why;
+
+    std::string body = a.action, who = a.track;
+    if (startsWith (body, "Auf "))
+    {
+        const auto colon = body.find (": ");
+        if (colon != std::string::npos)
+        {
+            who = body.substr (4, colon - 4);
+            body = body.substr (colon + 2);
+        }
+    }
+    const bool isEq = startsWith (body, "Bell") || startsWith (body, "Low-Shelf") || startsWith (body, "High-Shelf")
+                      || startsWith (body, "Hochpass") || startsWith (body, "Tiefpass");
+    if (isEq)
+    {
+        if (who.empty()) who = "Summe";
+        const bool cut = body.find ('-') != std::string::npos && ! startsWith (body, "Hochpass") && ! startsWith (body, "Tiefpass");
+        const bool filter = startsWith (body, "Hochpass") || startsWith (body, "Tiefpass");
+        a.headline = who + ": " + (filter ? (startsWith (body, "Hochpass") ? "Hochpass setzen" : "Tiefpass setzen") : (cut ? "EQ absenken" : "EQ anheben"));
+        a.fix = body;
+    }
+    else if (startsWith (a.action, "Limiter-Gain"))
+    {
+        a.headline = "Master: Limiter-Gain anpassen";
+        a.fix = a.action;
+    }
+    else if (startsWith (a.action, "Ceiling auf"))
+    {
+        a.headline = "Master: Ceiling setzen";
+        a.fix = a.action;
+    }
+    else if (! a.detail.empty())
+        a.fix = a.detail;
+
+    a.brief = firstSentence (a.why, 130);
+    if (! a.shape.empty() && std::fabs (a.meanDiffDb) > 0.05f)
+    {
+        char buf[160];
+        std::snprintf (buf, sizeof buf, "Dort ist dein Mix im Schnitt %.1f dB %s als deine Referenzen.", (double) std::fabs (a.meanDiffDb),
+                       a.meanDiffDb > 0 ? "lauter" : "leiser");
+        for (char* p = buf; *p; ++p) if (*p == '.' && p[1] >= '0' && p[1] <= '9') *p = ',';
+        a.brief = buf;
+    }
+    if (a.more == a.brief)
+        a.more.clear();
+}
+}
+
 void finishReport (Report& rep)
 {
     std::set<std::string> seen;
@@ -580,6 +653,8 @@ void finishReport (Report& rep)
         out.push_back (a);
     }
     rep.advice = std::move (out);
+    for (auto& a : rep.advice)
+        polish (a);
     std::stable_sort (rep.advice.begin(), rep.advice.end(),
                       [] (const Advice& x, const Advice& y) { return x.severity > y.severity; });
 }

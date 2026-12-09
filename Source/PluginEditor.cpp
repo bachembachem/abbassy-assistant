@@ -3,6 +3,7 @@
 #include "Roles.h"
 
 #include <cmath>
+#include <set>
 
 using namespace ui;
 
@@ -22,8 +23,21 @@ juce::String utf8 (const std::string& s) { return juce::String::fromUTF8 (s.c_st
 //==============================================================================
 namespace
 {
+juce::String toolAction (const std::string& tool)
+{
+    if (tool == "Pegel") return juce::String::fromUTF8 ("Pegel anpassen");
+    if (tool == "Sidechain") return juce::String::fromUTF8 ("Sidechain einsetzen");
+    if (tool == "Hall / Delay") return juce::String::fromUTF8 ("Hall/Delay anpassen");
+    if (tool.empty()) return juce::String::fromUTF8 ("Hinweis beachten");
+    return utf8 (tool) + " anwenden";
+}
+
+bool gPulseAnimated = true;   // bei Stopp bleibt das Bild ruhig stehen
+
 float pulsePhase()
 {
+    if (! gPulseAnimated)
+        return 0.8f;
     return 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounterHiRes() * 0.0042f);   // etwa 0,67 Hz, sehr sanft
 }
 }
@@ -66,7 +80,7 @@ void ChannelContent::paint (juce::Graphics& g)
         auto top = nameArea.removeFromTop (nameArea.getHeight() / 2);
         if (prob > 0)
         {
-            const auto tag = juce::String::fromUTF8 ("stört: ") + utf8 (problemTool[(size_t) c.slot]);
+            const auto tag = toolAction (problemTool[(size_t) c.slot]);
             g.setColour (bad.withAlpha (0.65f + 0.35f * pulse));
             g.setFont (font (11.5f, true));
             const int tw = std::min (150, (int) juce::GlyphArrangement::getStringWidth (font (11.5f, true), tag) + 4);
@@ -304,33 +318,39 @@ void SpectrumView::paint (juce::Graphics& g)
         g.drawText (m.text, r, m.f >= 30000.0 ? juce::Justification::centredRight : m.f <= 20.0 ? juce::Justification::centredLeft : juce::Justification::centred);
     }
 
-    // --- Legende -----------------------------------------------------------------------------------------
+    // --- Legende (anklickbar: Kurven ein- und ausschalten) -----------------------------------------------
     {
         g.setFont (font (11.5f));
         int lx = (int) bounds.getX() + 40;
         const int ly = (int) bounds.getY() + 9;
-        g.setColour (teal.withAlpha (0.45f));
+        auto alpha = [this] (int i) { return shown[i] ? 1.0f : 0.35f; };
+        legendRect[0] = { lx - 4, ly - 2, 108, 22 };
+        g.setColour (teal.withAlpha (0.45f * alpha (0)));
         g.fillRoundedRectangle ((float) lx, (float) ly + 5.0f, 16.0f, 8.0f, 2.0f);
-        g.setColour (dim);
+        g.setColour (dim.withAlpha (alpha (0)));
         g.drawText ("Zielbereich", lx + 22, ly, 80, 18, juce::Justification::centredLeft);
         lx += 106;
-        g.setColour (accent);
+        legendRect[1] = { lx - 4, ly - 2, 150, 22 };
+        g.setColour (accent.withAlpha (alpha (1)));
         g.fillRect ((float) lx, (float) ly + 8.0f, 16.0f, 2.5f);
-        g.setColour (dim);
+        g.setColour (dim.withAlpha (alpha (1)));
         g.drawText (juce::String::fromUTF8 ("Dein Mix (Ø 60 s)"), lx + 22, ly, 120, 18, juce::Justification::centredLeft);
         lx += 148;
-        g.setColour (accent.withAlpha (0.35f));
+        legendRect[2] = { lx - 4, ly - 2, 104, 22 };
+        g.setColour (accent.withAlpha (0.35f * alpha (2)));
         g.fillRoundedRectangle ((float) lx, (float) ly + 4.0f, 16.0f, 10.0f, 2.0f);
-        g.setColour (dim);
+        g.setColour (dim.withAlpha (alpha (2)));
         g.drawText ("Jetzt (live)", lx + 22, ly, 80, 18, juce::Justification::centredLeft);
-        g.drawText (juce::String::fromUTF8 ("0 dB = Durchschnitt 125 Hz bis 6,3 kHz"), (int) bounds.getRight() - 262, ly, 252, 18, juce::Justification::centredRight);
+        g.setColour (dim);
+        if (bounds.getWidth() >= 570.0f)
+            g.drawText (juce::String::fromUTF8 ("0 dB = Durchschnitt 125 Hz bis 6,3 kHz"), (int) bounds.getRight() - 262, ly, 252, 18, juce::Justification::centredRight);
     }
 
     juce::Graphics::ScopedSaveState clipState (g);
     g.reduceClipRegion (plot.expanded (1.0f).toNearestInt());
 
     // --- Bereiche mit Handlungsbedarf -----------------------------------------------------------------
-    if (haveMine && haveTarget && report.enoughData)
+    if (shown[1] && haveMine && haveTarget && report.enoughData)
     {
         for (auto& a : report.advice)
         {
@@ -356,7 +376,7 @@ void SpectrumView::paint (juce::Graphics& g)
         if (haveTarget) { pHi.push_back ({ X (f), Y (hi[(size_t) b]) }); pLo.push_back ({ X (f), Y (lo[(size_t) b]) }); }
         if (haveMine) pMine.push_back ({ X (f), Y (mine[(size_t) b]) });
     }
-    if (haveTarget)
+    if (haveTarget && shown[0])
     {
         juce::Path band;
         addSmooth (band, pHi, true);
@@ -370,7 +390,7 @@ void SpectrumView::paint (juce::Graphics& g)
     }
 
     // --- Live-Kurve (flüssig, ca. 60 Bilder pro Sekunde) ----------------------------------------------------
-    if (liveActive && (int) live.size() == afg::LiveSpectrum::kPoints)
+    if (shown[2] && liveActive && (int) live.size() == afg::LiveSpectrum::kPoints)
     {
         double acc = 0.0; int cnt = 0;
         for (int i = 0; i < afg::LiveSpectrum::kPoints; ++i)
@@ -403,14 +423,14 @@ void SpectrumView::paint (juce::Graphics& g)
     }
 
     // --- Eigener Mix (gleitender Durchschnitt) -----------------------------------------------------------
-    if (haveMine)
+    if (haveMine && shown[1])
     {
         juce::Path p;
         addSmooth (p, pMine, true);
         g.setColour (accent);
         g.strokePath (p, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-    else if (! liveActive)
+    else if (! haveMine && ! liveActive)
     {
         g.setColour (dim);
         g.setFont (font (14.0f));
@@ -506,26 +526,57 @@ AdviceCard::AdviceCard (const afg::Advice& a) : advice (a)
 
 void AdviceCard::buildLayout (float width)
 {
+    const bool polished = ! advice.headline.empty();
     juce::AttributedString s;
     s.setWordWrap (juce::AttributedString::byWord);
     s.setLineSpacing (2.0f);
-    s.append (utf8 (advice.action) + "\n", font (15.5f, true), text);
-    if (! advice.detail.empty())
+    s.append (utf8 (polished ? advice.headline : advice.action) + "\n", font (15.5f, true), text);
+    if (polished && ! advice.fix.empty())
+        s.append (utf8 (advice.fix) + "\n", font (14.0f, true), teal);
+    else if (! polished && ! advice.detail.empty())
         s.append (utf8 (advice.detail) + "\n", font (12.5f, true), teal);
-    s.append (utf8 (advice.why), font (12.5f), textSoft);
+    s.append (utf8 (polished && ! advice.brief.empty() ? advice.brief : advice.why), font (12.5f), textSoft);
     layout.createLayout (s, width);
+}
+
+bool AdviceCard::hasMore() const
+{
+    return ! advice.headline.empty() && ! advice.more.empty();
+}
+
+juce::Rectangle<int> AdviceCard::infoRect() const
+{
+    return { getWidth() - 34, 8, 22, 22 };
+}
+
+void AdviceCard::mouseUp (const juce::MouseEvent& ev)
+{
+    if (! hasMore() || ! infoRect().expanded (4).contains (ev.getPosition()))
+        return;
+    auto label = std::make_unique<juce::Label>();
+    label->setFont (font (13.0f));
+    label->setJustificationType (juce::Justification::topLeft);
+    label->setColour (juce::Label::textColourId, text);
+    label->setText (utf8 (advice.more), juce::dontSendNotification);
+    juce::AttributedString s;
+    s.setWordWrap (juce::AttributedString::byWord);
+    s.append (utf8 (advice.more), font (13.0f), text);
+    juce::TextLayout tl;
+    tl.createLayout (s, 300.0f);
+    label->setSize (320, (int) std::ceil (tl.getHeight()) + 20);
+    juce::CallOutBox::launchAsynchronously (std::move (label), localAreaToGlobal (infoRect()), nullptr);
 }
 
 int AdviceCard::heightFor (int width)
 {
-    buildLayout ((float) width - 28.0f);
+    buildLayout ((float) width - 28.0f - (hasMore() ? 20.0f : 0.0f));
     const bool buttons = ! advice.isGood && advice.id.rfind ("info:", 0) != 0;
     return 12 + 18 + (int) std::ceil (layout.getHeight()) + 10 + (buttons ? 34 : 0) + 8;
 }
 
 void AdviceCard::resized()
 {
-    buildLayout ((float) getWidth() - 28.0f);
+    buildLayout ((float) getWidth() - 28.0f - (hasMore() ? 20.0f : 0.0f));
     auto r = getLocalBounds().reduced (12, 0).removeFromBottom (42).withTrimmedBottom (8);
     doneButton.setBounds (r.removeFromLeft (r.getWidth() / 2 - 4));
     r.removeFromLeft (8);
@@ -549,7 +600,16 @@ void AdviceCard::paint (juce::Graphics& g)
         head += juce::String::fromUTF8 ("  ·  ") + utf8 (advice.track);
     g.drawText (head, 28, 8, getWidth() - 40, 22, juce::Justification::centredLeft);
 
-    layout.draw (g, juce::Rectangle<float> (14.0f, 32.0f, (float) getWidth() - 28.0f, layout.getHeight() + 4.0f));
+    layout.draw (g, juce::Rectangle<float> (14.0f, 32.0f, (float) getWidth() - 28.0f - (hasMore() ? 20.0f : 0.0f), layout.getHeight() + 4.0f));
+
+    if (hasMore())
+    {
+        const auto r = infoRect().toFloat();
+        g.setColour (teal.withAlpha (0.9f));
+        g.drawEllipse (r.reduced (1.0f), 1.4f);
+        g.setFont (font (13.0f, true));
+        g.drawText ("i", r.toNearestInt(), juce::Justification::centred);
+    }
 }
 
 //==============================================================================
@@ -637,7 +697,7 @@ void AdviceList::setAdvice (const std::vector<afg::Advice>& list)
 {
     juce::String sig;
     for (auto& a : list)
-        sig << utf8 (a.id) << "|" << utf8 (a.action) << "|" << utf8 (a.why) << "\n";
+        sig << utf8 (a.id) << "|" << utf8 (a.headline) << "|" << utf8 (a.fix) << "|" << utf8 (a.action) << "|" << utf8 (a.why) << "\n";
     if (sig == signature)
         return;
     signature = sig;
@@ -703,7 +763,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
 {
     setLookAndFeel (&look);
     setResizable (true, true);
-    setResizeLimits (1180, 700, 1900, 1200);
+    setResizeLimits (1120, 680, 1900, 1200);
 
     // --- Reiter -------------------------------------------------------------------------------
     const char* tabNames[4] = { "Mix", "Master", "Profile", "Kan\u00e4le" };
@@ -738,8 +798,22 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     // --- Mitte --------------------------------------------------------------------------------
     addAndMakeVisible (spectrum);
     addChildComponent (channelView);
+    spectrum.shown[0] = proc.showTarget.load();
+    spectrum.shown[1] = proc.showMine.load();
+    spectrum.shown[2] = proc.showLive.load();
+    spectrum.onLegendChanged = [this]
+    {
+        proc.showTarget = spectrum.shown[0];
+        proc.showMine = spectrum.shown[1];
+        proc.showLive = spectrum.shown[2];
+    };
     addAndMakeVisible (resetButton);
-    resetButton.onClick = [this] { proc.resetAnalysis(); };
+    resetButton.onClick = [this] { proc.resetAnalysis(); held.clear(); frozenOutput.clear(); };
+    addAndMakeVisible (freezeButton);
+    freezeButton.setButtonText (juce::String::fromUTF8 ("Vorschläge einfrieren"));
+    freezeButton.setTooltip (juce::String::fromUTF8 ("Hält die Vorschläge an, damit sie nicht mehr wechseln."));
+    freezeButton.setToggleState (proc.freezeAdvice.load(), juce::dontSendNotification);
+    freezeButton.onClick = [this] { proc.freezeAdvice = freezeButton.getToggleState(); refresh(); };
     addAndMakeVisible (autoResetButton);
     autoResetButton.setToggleState (proc.autoReset.load(), juce::dontSendNotification);
     autoResetButton.onClick = [this] { proc.autoReset = autoResetButton.getToggleState(); };
@@ -1073,7 +1147,7 @@ void AbbassyEditor::updateTabVisibility()
     const bool channelsTab = proc.activeTab == ChannelTab;
     spectrum.setVisible (! profile && ! channelsTab);
     channelView.setVisible (channelsTab);
-    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
                                                               &loadRefButton, &positionBar, &abA, &abB, &playButton, &loopButton,
                                                               &matchButton, &trimSlider })
         c->setVisible (! profile);
@@ -1412,6 +1486,12 @@ void AbbassyEditor::showHelp (bool show)
             "PEGEL-REGLER IM CONNECTOR\n"
             "Der Fader im FL-Mixer sitzt hinter allen Plugins der Spur. Deshalb hat der Connector einen eigenen Pegel-Regler (Bereich -24 bis +12 dB). "
             "Bei 0 dB bleibt das Signal unverändert. Die Hinweise nennen oft den Zielwert für diesen Regler. Weil der Connector das Signal nach dem Regler misst, siehst du sofort die Wirkung.\n\n"
+            "RUHIGE VORSCHLÄGE\n"
+            "Ein Vorschlag erscheint erst, wenn er etwa 12 Sekunden stabil gemessen wurde, und bleibt danach stehen (bis zu 60 Sekunden, auch wenn die Messung kurz schwankt). "
+            "Mit \"Vorschläge einfrieren\" (links unten) hältst du die Liste ganz an. Das (i) in einer Karte zeigt die ausführliche Begründung. "
+            "Die farbige Zeile ist die Einstellung, die du direkt am Plugin einträgst.\n"
+            "Die Kurven im Frequenzbild kannst du ausschalten: einfach auf Zielbereich, Dein Mix oder Jetzt (live) in der Legende klicken. "
+            "Wenn das Lied gestoppt ist, hört das Pulsieren auf und die roten Markierungen bleiben ruhig stehen.\n\n"
             "SETZE / ZU (MARKER 1 BIS 4)\n"
             "Das gilt für den REFERENZSONG, den du im Player links geladen hast.\n"
             "Setze 1 bis 4 merkt sich die Stelle, an der der Referenzsong gerade steht (z. B. der Refrain).\n"
@@ -1574,13 +1654,70 @@ void AbbassyEditor::updateLive()
         {
             // schneller Anstieg, langsamer Abfall: ruhig, aber trotzdem reaktionsschnell
             const float want = liveRaw[i];
-            const float k = want > liveDisp[i] ? 0.45f : 0.12f;
+            const float k = want > liveDisp[i] ? 0.20f : 0.06f;
             liveDisp[i] += (want - liveDisp[i]) * k;
         }
     }
     else
         std::fill (liveDisp.begin(), liveDisp.end(), afg::kDbFloor);
     spectrum.setLive (liveDisp, liveActive);
+}
+
+std::vector<afg::Advice> AbbassyEditor::stabilise (const std::vector<afg::Advice>& incoming)
+{
+    const double kAppear = appearAfterSeconds;   // so lange muss ein Hinweis stabil da sein, bevor er erscheint
+    constexpr double kKeep = 60.0;     // so lange bleibt er stehen, nachdem er nicht mehr gemessen wird
+    constexpr double kTextRefresh = 30.0;   // Zahlen in einer angezeigten Karte werden höchstens so oft aktualisiert
+    const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+
+    if (proc.freezeAdvice.load())
+    {
+        std::vector<afg::Advice> out;
+        for (auto& a : frozenOutput)
+            if (! proc.isLogged (utf8 (a.id)))
+                out.push_back (a);
+        return out;
+    }
+
+    std::set<std::string> present;
+    for (auto& a : incoming)
+    {
+        present.insert (a.id);
+        auto& h = held[a.id];
+        if (h.firstSeen == 0.0) h.firstSeen = now;
+        h.lastSeen = now;
+        h.latest = a;
+        if (! h.isShown && now - h.firstSeen >= kAppear)
+        {
+            h.isShown = true;
+            h.shown = a;
+            h.textUpdated = now;
+            h.order = ++heldCounter;
+        }
+        else if (h.isShown && now - h.textUpdated >= kTextRefresh)
+        {
+            h.shown = a;
+            h.textUpdated = now;
+        }
+    }
+    for (auto it = held.begin(); it != held.end();)
+    {
+        const double gone = now - it->second.lastSeen;
+        if (! present.count (it->first) && (it->second.isShown ? gone > kKeep : gone > 5.0))
+            it = held.erase (it);
+        else
+            ++it;
+    }
+    std::vector<const Held*> order;
+    for (auto& kv : held)
+        if (kv.second.isShown && ! proc.isLogged (utf8 (kv.first)))
+            order.push_back (&kv.second);
+    std::sort (order.begin(), order.end(), [] (const Held* a, const Held* b) { return a->order < b->order; });
+    std::vector<afg::Advice> out;
+    for (auto* h : order)
+        out.push_back (h->shown);
+    frozenOutput = out;
+    return out;
 }
 
 void AbbassyEditor::refresh()
@@ -1634,8 +1771,9 @@ void AbbassyEditor::refresh()
         a.why = "Sobald Audio durch das Plugin läuft, erscheinen hier konkrete Schritte, nach etwa 25 Sekunden die ersten. Starte die Wiedergabe in FL Studio, am besten von Anfang an.";
         list.push_back (a);
     }
-    if (snap.valid)
+    if (snap.valid || proc.freezeAdvice.load())
     {
+        std::vector<afg::Advice> candidates;
         for (auto& a : report.advice)
         {
             if (a.id.rfind ("info:", 0) == 0)
@@ -1643,8 +1781,11 @@ void AbbassyEditor::refresh()
                 if (target.valid) list.push_back (a);
                 continue;
             }
-            if (proc.isLogged (utf8 (a.id)))
-                continue;
+            if (! proc.isLogged (utf8 (a.id)))
+                candidates.push_back (a);
+        }
+        for (auto& a : stabilise (candidates))
+        {
             if (! a.isGood)
                 open.push_back (a);
             if (a.area == afg::Advice::Area::Idea)
@@ -1667,6 +1808,7 @@ void AbbassyEditor::refresh()
         for (int i = 0; i < afg::kHubSlots; ++i) problemLv[(size_t) i] = lv[i];
         afg::Hub::get().setProblems (lv);
     }
+    gPulseAnimated = proc.hostPlaying.load();
     channelView.setData (channels, snap, afg::Hub::get().available(), problemLv, problemTool);
 
     // Referenz-Player
@@ -1955,8 +2097,11 @@ void AbbassyEditor::resized()
         // rechts: [Stil-Profil] [Klingen wie] [?] [Nähe zu deinem Sound]
         helpButton.setBounds (getWidth() - 176 - 34, 26, 30, 28);
         const int right = getWidth() - 176 - 34 - 18;
-        targetBox.setBounds (right - 196, 28, 196, 28);
-        profileBox.setBounds (right - 196 - 28 - 150, 28, 150, 28);
+        const int avail = right - 560;                       // Platz zwischen Reitern und dem "?"
+        const int tW = juce::jlimit (110, 196, (int) ((avail - 28) * 0.57f));
+        const int pW = juce::jlimit (90, 150, avail - 28 - tW);
+        targetBox.setBounds (right - tW, 28, tW, 28);
+        profileBox.setBounds (right - tW - 28 - pW, 28, pW, 28);
     }
 
     // Referenz-Player links
@@ -1990,6 +2135,8 @@ void AbbassyEditor::resized()
         trimSlider.setBounds (a.removeFromTop (24));
         a.removeFromTop (6);
         autoResetButton.setBounds (a.removeFromTop (24));
+        a.removeFromTop (2);
+        freezeButton.setBounds (a.removeFromTop (24));
         a.removeFromTop (8);
         ideaArea = a;
         ideaList.setBounds (a.withTrimmedTop (22));

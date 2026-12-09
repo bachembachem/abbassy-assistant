@@ -194,6 +194,7 @@ void ConnectorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (auto pos = ph->getPosition())
         {
             playing = pos->getIsPlaying();
+            hostPlaying = playing;
             if (const auto t = pos->getTimeInSeconds())
                 t0 = *t;
             wasPlaying = playing;

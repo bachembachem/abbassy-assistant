@@ -47,10 +47,13 @@ public:
     afg::Snapshot getSnapshot() const;            // gleitender Durchschnitt der letzten 60 s (für die Hinweise)
     afg::Snapshot getLongSnapshot() const;        // ganzer Song seit "Neu messen" (für "Mix als Vorbild aufnehmen")
     std::atomic<double> hostBpm { 0.0 };
+    std::atomic<bool> hostPlaying { false };      // läuft die Wiedergabe in FL Studio?
     afg::LiveTap liveTap;                          // für die flüssige Spektrumanzeige
     double sampleRate() const { return hostSampleRate.load(); }
     void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); }   // setzt auch alle Connectors zurück
     std::vector<afg::ChannelInfo> getChannels() const { return afg::Hub::get().readAll(); }
+    std::atomic<bool> showTarget { true }, showMine { true }, showLive { true };   // Kurven im Frequenzbild
+    std::atomic<bool> freezeAdvice { false };     // Vorschläge einfrieren
     std::atomic<bool> autoReset { false };      // beim Start der Wiedergabe von vorn messen (aus: die Messung läuft gleitend weiter)
 
     // Protokoll der erledigten Schritte und der Schritte, die nicht zu deinem Stil passen (wird im Projekt gespeichert)
