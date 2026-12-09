@@ -22,7 +22,8 @@ public:
     void save (int index);
     void remove (int index);
     int importFrom (const juce::File& file);              // -1 bei Fehler
-    bool exportTo (int index, const juce::File& file) const;
+    bool exportTo (int index, const juce::File& file) const;   // nur Messwerte, ohne Dateipfade
+    int mergeProfiles (int a, int b);                           // neues Profil aus zwei Profilen, -1 bei Fehler
 
 private:
     struct Entry

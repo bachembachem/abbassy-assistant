@@ -188,6 +188,44 @@ int main()
         hub.release (sb, idB);
     }
 
+    // ---- Profile teilen und zusammenführen --------------------------------------------------
+    {
+        afg::Profile a, b;
+        a.name = "Mahali"; a.author = "Ich"; a.description = "Harmonium, Tabla";
+        b.name = "Klassik"; b.author = "Kollege";
+        for (int i = 0; i < 2; ++i)
+        {
+            afg::SongEntry e; e.name = "a" + std::to_string (i); e.path = "/Users/ich/Musik/geheim/a.wav";
+            e.snap.valid = true; e.snap.durationSec = 100.0; e.snap.lufs = -10.0f - (float) i; e.snap.truePeakDb = -1.0f;
+            e.snap.bandDb = afg::makeBandArray (-50.0f);
+            a.songs.push_back (e);
+        }
+        afg::SongEntry e; e.name = "k0"; e.path = "/Users/kollege/x.wav";
+        e.snap.valid = true; e.snap.durationSec = 90.0; e.snap.lufs = -12.0f; e.snap.truePeakDb = -1.0f;
+        e.snap.bandDb = afg::makeBandArray (-55.0f);
+        b.songs.push_back (e);
+        a.recompute(); b.recompute();
+
+        const std::string shared = a.serialise (true);
+        CHECK (shared.find ("/Users/") == std::string::npos, "Teilen: keine Dateipfade in der Datei");
+        CHECK (a.serialise (false).find ("/Users/ich") != std::string::npos, "Lokal: Pfade bleiben erhalten");
+        afg::Profile back;
+        CHECK (afg::Profile::parse (shared, back), "geteiltes Profil lesbar");
+        CHECK (back.author == "Ich" && back.description == "Harmonium, Tabla" && back.songs.size() == 2, "Autor, Beschreibung und Songs kommen an");
+
+        const auto m = afg::Profile::merge (a, b, "Mahali + Klassik");
+        CHECK (m.songs.size() == 3, "Zusammenführen: 3 Songs");
+        bool fromOk = false;
+        for (auto& s : m.songs) if (s.name == "k0" && s.from == "Kollege") fromOk = true;
+        CHECK (fromOk, "Zusammenführen: Herkunft der Songs bleibt erhalten");
+        CHECK (afg::Profile::merge (a, a, "x").songs.size() == 2, "Zusammenführen: doppelte Songs nur einmal");
+
+        // Altes Dateiformat ohne Autor und ohne Herkunft bleibt lesbar
+        std::string old = "AFGPROFILE 1\nname\tAlt\nboost\t" + std::string ("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0") + "\n";
+        afg::Profile oldP;
+        CHECK (afg::Profile::parse (old, oldP) && oldP.name == "Alt" && oldP.author.empty(), "altes Format lesbar");
+    }
+
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");
     return failures == 0 ? 0 : 1;
 }

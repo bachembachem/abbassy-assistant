@@ -93,6 +93,9 @@ int ProfileStore::importFrom (const juce::File& file)
     if (! afg::Profile::parse (file.loadFileAsString().toStdString(), e.profile))
         return -1;
     e.profile.name = uniqueName (juce::String (e.profile.name)).toStdString();
+    for (auto& song : e.profile.songs)
+        if (song.from.empty())
+            song.from = e.profile.author;
     profiles.add (std::move (e));
     const int idx = profiles.size() - 1;
     save (idx);
@@ -103,5 +106,19 @@ bool ProfileStore::exportTo (int index, const juce::File& file) const
 {
     if (! juce::isPositiveAndBelow (index, profiles.size()))
         return false;
-    return file.replaceWithText (juce::String (profiles.getReference (index).profile.serialise()), false, false, "\n");
+    return file.replaceWithText (juce::String (profiles.getReference (index).profile.serialise (true)), false, false, "\n");
+}
+
+int ProfileStore::mergeProfiles (int a, int b)
+{
+    if (! juce::isPositiveAndBelow (a, profiles.size()) || ! juce::isPositiveAndBelow (b, profiles.size()) || a == b)
+        return -1;
+    Entry e;
+    const auto& pa = profiles.getReference (a).profile;
+    const auto& pb = profiles.getReference (b).profile;
+    e.profile = afg::Profile::merge (pa, pb, uniqueName (juce::String (pa.name) + " + " + juce::String (pb.name)).toStdString());
+    profiles.add (std::move (e));
+    const int idx = profiles.size() - 1;
+    save (idx);
+    return idx;
 }

@@ -166,6 +166,8 @@ private:
     void learnReject (const afg::Advice& a);
     int currentProfileIndex() const { return proc.selectedProfileIndex(); }
     void profileChanged();
+    void editProfileInfo();
+    void mergeWithOther();
 
     ui::AbbassyLook look;
     AbbassyProcessor& proc;
@@ -211,7 +213,8 @@ private:
     SongListModel songModel { *this };
     juce::ListBox profileList { "profiles" }, songList { "songs" };
     juce::TextButton newProfileButton { "Neu" }, deleteProfileButton { "Loeschen" },
-                     importProfileButton { "Importieren" }, exportProfileButton { "Exportieren" };
+                     importProfileButton { "Importieren" }, exportProfileButton { "Exportieren" },
+                     infoProfileButton { "Info bearbeiten" }, mergeProfileButton { "Zusammenf\u00fchren" };
     juce::TextButton addSongsButton { "Songs hinzufuegen..." }, removeSongButton { "Entfernen" },
                      listenSongButton { "Als B-Referenz laden" }, addMixButton2 { "Aktuellen Mix aufnehmen" },
                      resetLearnedButton { "Gelerntes zuruecksetzen" };

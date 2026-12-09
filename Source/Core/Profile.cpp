@@ -108,20 +108,22 @@ void Profile::recompute()
     tpMean = (float) (t / n); widthMean = (float) (w / n); lowWidthMean = (float) (lw / n);
 }
 
-std::string Profile::serialise() const
+std::string Profile::serialise (bool forSharing) const
 {
     std::ostringstream o;
     o.imbue (std::locale::classic());
     o.precision (7);
     o << "AFGPROFILE 1\n";
     o << "name\t" << clean (name) << "\n";
+    if (! author.empty()) o << "author\t" << clean (author) << "\n";
+    if (! description.empty()) o << "desc\t" << clean (description) << "\n";
     o << "boost\t" << joinFloats (userTolBoost) << "\n";
     for (auto& s : songs)
     {
-        o << "song\t" << clean (s.name) << "\t" << clean (s.path) << "\t"
+        o << "song\t" << clean (s.name) << "\t" << (forSharing ? std::string() : clean (s.path)) << "\t"
           << s.snap.lufs << "\t" << s.snap.lra << "\t" << s.snap.samplePeakDb << "\t" << s.snap.truePeakDb << "\t"
           << s.snap.widthPct << "\t" << s.snap.lowWidthPct << "\t" << s.snap.correlation << "\t" << s.snap.durationSec << "\t"
-          << joinFloats (s.snap.bandDb) << "\t" << joinFloats (s.snap.bandWidth) << "\n";
+          << joinFloats (s.snap.bandDb) << "\t" << joinFloats (s.snap.bandWidth) << "\t" << clean (s.from) << "\n";
     }
     return o.str();
 }
@@ -145,6 +147,10 @@ bool Profile::parse (const std::string& text, Profile& out)
 
         if (f[0] == "name" && f.size() >= 2)
             p.name = f[1];
+        else if (f[0] == "author" && f.size() >= 2)
+            p.author = f[1];
+        else if (f[0] == "desc" && f.size() >= 2)
+            p.description = f[1];
         else if (f[0] == "boost" && f.size() >= 2)
             parseFloats (f[1], p.userTolBoost);
         else if (f[0] == "song" && f.size() >= 13)
@@ -160,6 +166,8 @@ bool Profile::parse (const std::string& text, Profile& out)
                    && parseFloats (f[11], s.snap.bandDb) && parseFloats (f[12], s.snap.bandWidth);
             if (! ok)
                 continue;
+            if (f.size() >= 14)
+                s.from = f[13];
             s.snap.durationSec = dur;
             s.snap.valid = true;
             p.songs.push_back (std::move (s));
@@ -170,6 +178,32 @@ bool Profile::parse (const std::string& text, Profile& out)
     p.recompute();
     out = std::move (p);
     return true;
+}
+
+Profile Profile::merge (const Profile& a, const Profile& b, const std::string& newName)
+{
+    Profile m;
+    m.name = newName;
+    m.author = a.author;
+    m.description = a.description.empty() ? b.description : a.description;
+    for (auto src : { &a, &b })
+        for (auto s : src->songs)
+        {
+            if (s.from.empty())
+                s.from = src->author;
+            // doppelte Songs (gleicher Name und fast gleiche Messwerte) nur einmal übernehmen
+            bool dup = false;
+            for (auto& e : m.songs)
+                if (e.name == s.name && std::fabs (e.snap.lufs - s.snap.lufs) < 0.05f && std::fabs (e.snap.durationSec - s.snap.durationSec) < 0.5)
+                    dup = true;
+            if (! dup)
+                m.songs.push_back (s);
+        }
+    const float wa = (float) std::max<size_t> (1, a.songs.size()), wb = (float) std::max<size_t> (1, b.songs.size());
+    for (size_t i = 0; i < m.userTolBoost.size(); ++i)
+        m.userTolBoost[i] = (a.userTolBoost[i] * wa + b.userTolBoost[i] * wb) / (wa + wb);
+    m.recompute();
+    return m;
 }
 
 Target Target::fromProfile (const Profile& p)

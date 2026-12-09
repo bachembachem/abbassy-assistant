@@ -572,7 +572,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     songList.setModel (&songModel);
     songList.setRowHeight (30);
     for (auto* b : { &newProfileButton, &deleteProfileButton, &importProfileButton, &exportProfileButton,
-                     &addSongsButton, &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton })
+                     &infoProfileButton, &mergeProfileButton, &addSongsButton, &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton })
         addAndMakeVisible (b);
 
     newProfileButton.onClick = [this]
@@ -609,6 +609,10 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
                                           profileChanged();
                                       });
     };
+    infoProfileButton.setButtonText (juce::String::fromUTF8 ("Info bearbeiten"));
+    mergeProfileButton.setButtonText (juce::String::fromUTF8 ("Zusammenführen"));
+    infoProfileButton.onClick = [this] { editProfileInfo(); };
+    mergeProfileButton.onClick = [this] { mergeWithOther(); };
     importProfileButton.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Profil importieren", juce::File(), "*.afgprofile");
@@ -622,6 +626,10 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
                                   proc.selectedProfile = juce::String (proc.profiles.get (idx).name);
                                   proc.selectedTargetSong = -1;
                                   profileChanged();
+                                  const auto& ip = proc.profiles.get (idx);
+                                  showToast (juce::String::fromUTF8 ("Profil importiert: ") + utf8 (ip.name)
+                                             + (ip.author.empty() ? juce::String() : juce::String::fromUTF8 (" (von ") + utf8 (ip.author) + ")")
+                                             + ", " + juce::String ((int) ip.songs.size()) + " Songs.");
                               });
     };
     exportProfileButton.onClick = [this]
@@ -639,7 +647,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
                                   auto f = fc.getResult();
                                   if (f == juce::File()) return;
                                   if (proc.profiles.exportTo (idx, f.withFileExtension ("afgprofile")))
-                                      showToast (juce::String::fromUTF8 ("Profil exportiert."));
+                                      showToast (juce::String::fromUTF8 ("Profil exportiert. Die Datei enthält nur Messwerte, kein Audio."));
                               });
     };
     addSongsButton.onClick = [this]
@@ -720,7 +728,9 @@ juce::String AbbassyEditor::songRowText (int row) const
     if (pi < 0 || ! juce::isPositiveAndBelow (row, (int) proc.profiles.get (pi).songs.size()))
         return {};
     const auto& s = proc.profiles.get (pi).songs[(size_t) row];
-    return utf8 (s.name) + "     " + db (s.snap.lufs) + juce::String::fromUTF8 (" LUFS  ·  PLR ") + db (s.snap.plr()) + juce::String::fromUTF8 (" dB  ·  Breite ")
+    const auto& prof = proc.profiles.get (pi);
+    const juce::String origin = (! s.from.empty() && s.from != prof.author) ? juce::String::fromUTF8 ("  (von ") + utf8 (s.from) + ")" : juce::String();
+    return utf8 (s.name) + origin + "     " + db (s.snap.lufs) + juce::String::fromUTF8 (" LUFS  ·  PLR ") + db (s.snap.plr()) + juce::String::fromUTF8 (" dB  ·  Breite ")
            + juce::String ((int) std::lround (s.snap.widthPct)) + " %";
 }
 
@@ -804,7 +814,8 @@ void AbbassyEditor::updateTabVisibility()
         markerJump[i].setVisible (! profile);
     }
     for (auto* c : std::initializer_list<juce::Component*> { &profileList, &songList, &newProfileButton, &deleteProfileButton,
-                                                              &importProfileButton, &exportProfileButton, &addSongsButton,
+                                                              &importProfileButton, &exportProfileButton, &infoProfileButton,
+                                                              &mergeProfileButton, &addSongsButton,
                                                               &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton })
         c->setVisible (profile);
     if (profile)
@@ -816,6 +827,60 @@ void AbbassyEditor::showToast (const juce::String& message)
     toast = message;
     toastUntil = juce::Time::getMillisecondCounterHiRes() + 4500.0;
     repaint();
+}
+
+void AbbassyEditor::editProfileInfo()
+{
+    const int idx = currentProfileIndex();
+    if (idx < 0) { showToast (juce::String::fromUTF8 ("Wähle zuerst ein Profil.")); return; }
+    const auto name = juce::String (proc.profiles.get (idx).name);
+    auto* w = new juce::AlertWindow (juce::String::fromUTF8 ("Profil-Info"),
+                                     juce::String::fromUTF8 ("Diese Angaben werden beim Teilen mit dem Profil weitergegeben."),
+                                     juce::MessageBoxIconType::QuestionIcon, this);
+    w->addTextEditor ("author", utf8 (proc.profiles.get (idx).author), juce::String::fromUTF8 ("Dein Name:"));
+    w->addTextEditor ("desc", utf8 (proc.profiles.get (idx).description), juce::String::fromUTF8 ("Beschreibung (Stil, Instrumente, Besonderheiten):"));
+    w->addButton ("Speichern", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Abbrechen", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, name] (int result)
+                        {
+                            if (result != 1) return;
+                            const int i = proc.profiles.indexOfName (name);
+                            if (i < 0) return;
+                            proc.profiles.get (i).author = w->getTextEditorContents ("author").trim().toStdString();
+                            proc.profiles.get (i).description = w->getTextEditorContents ("desc").trim().toStdString();
+                            proc.profiles.save (i);
+                            repaint();
+                        }),
+                        true);
+}
+
+void AbbassyEditor::mergeWithOther()
+{
+    const int idx = currentProfileIndex();
+    if (idx < 0 || proc.profiles.size() < 2)
+    {
+        showToast (juce::String::fromUTF8 ("Zum Zusammenführen braucht es mindestens zwei Profile."));
+        return;
+    }
+    const auto baseName = juce::String (proc.profiles.get (idx).name);
+    juce::PopupMenu menu;
+    menu.addSectionHeader (juce::String::fromUTF8 ("\"") + baseName + juce::String::fromUTF8 ("\" zusammenführen mit ..."));
+    for (int i = 0; i < proc.profiles.size(); ++i)
+        if (i != idx)
+            menu.addItem (i + 1, utf8 (proc.profiles.get (i).name) + "  (" + juce::String ((int) proc.profiles.get (i).songs.size()) + " Songs)");
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&mergeProfileButton),
+                        [this, baseName] (int result)
+                        {
+                            if (result <= 0) return;
+                            const int a = proc.profiles.indexOfName (baseName);
+                            const int m = proc.profiles.mergeProfiles (a, result - 1);
+                            if (m < 0) return;
+                            proc.selectedProfile = juce::String (proc.profiles.get (m).name);
+                            proc.selectedTargetSong = -1;
+                            profileChanged();
+                            showToast (juce::String::fromUTF8 ("Neues Profil: ") + utf8 (proc.profiles.get (m).name)
+                                       + ", " + juce::String ((int) proc.profiles.get (m).songs.size()) + " Songs. Die Originale bleiben unverändert.");
+                        });
 }
 
 void AbbassyEditor::askForText (const juce::String& title, const juce::String& message, const juce::String& initial,
@@ -1230,6 +1295,13 @@ void AbbassyEditor::paint (juce::Graphics& g)
             g.setColour (text);
             g.setFont (font (18.0f, true));
             g.drawText (utf8 (p.name), r.removeFromTop (28), juce::Justification::centredLeft, true);
+            g.setColour (dim);
+            g.setFont (font (12.0f));
+            g.drawText (p.author.empty() ? juce::String::fromUTF8 ("Autor: nicht angegeben") : juce::String::fromUTF8 ("Autor: ") + utf8 (p.author),
+                        r.removeFromTop (20), juce::Justification::centredLeft, true);
+            if (! p.description.empty())
+                g.drawFittedText (utf8 (p.description), r.removeFromTop (44), juce::Justification::topLeft, 3);
+            r.removeFromTop (6);
             g.setColour (textSoft);
             g.setFont (font (13.0f));
             auto line1 = [&] (const juce::String& s) { g.drawText (s, r.removeFromTop (22), juce::Justification::centredLeft, true); };
@@ -1361,7 +1433,7 @@ void AbbassyEditor::resized()
     {
         auto l = leftArea.reduced (14, 0);
         l.removeFromTop (34);
-        auto buttons = l.removeFromBottom (68);
+        auto buttons = l.removeFromBottom (106);
         profileList.setBounds (l.withTrimmedBottom (8));
         auto b1 = buttons.removeFromTop (30);
         newProfileButton.setBounds (b1.removeFromLeft (b1.getWidth() / 2 - 3));
@@ -1372,6 +1444,11 @@ void AbbassyEditor::resized()
         importProfileButton.setBounds (b2.removeFromLeft (b2.getWidth() / 2 - 3));
         b2.removeFromLeft (6);
         exportProfileButton.setBounds (b2);
+        buttons.removeFromTop (8);
+        auto b3 = buttons.removeFromTop (30);
+        infoProfileButton.setBounds (b3.removeFromLeft (b3.getWidth() / 2 - 3));
+        b3.removeFromLeft (6);
+        mergeProfileButton.setBounds (b3);
 
         auto c = centerArea.reduced (14, 0);
         c.removeFromTop (34);

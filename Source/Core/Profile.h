@@ -10,13 +10,16 @@ namespace afg
 struct SongEntry
 {
     std::string name;
-    std::string path;   // Ursprungsdatei (damit man den Song später wieder anhören kann)
+    std::string path;   // Ursprungsdatei (damit man den Song später wieder anhören kann); wird beim Teilen weggelassen
+    std::string from;   // Autor des Profils, aus dem der Song stammt (beim Zusammenführen/Importieren)
     Snapshot snap;
 };
 
 struct Profile
 {
     std::string name = "Neues Profil";
+    std::string author;        // wer das Profil gemacht hat
+    std::string description;   // z. B. "Afghanische Klassik, Harmonium und Tabla im Vordergrund"
     std::vector<SongEntry> songs;
     BandArray userTolBoost = makeBandArray (0.0f);   // wird durch "Nicht mein Stil" größer (Lerneffekt)
 
@@ -29,8 +32,12 @@ struct Profile
 
     void recompute();
 
-    std::string serialise() const;
+    // forSharing: ohne Dateipfade (nur Messwerte, kein Audio, keine Ordnernamen vom eigenen Rechner)
+    std::string serialise (bool forSharing = false) const;
     static bool parse (const std::string& text, Profile& out);
+
+    // Fasst zwei Profile zu einem neuen zusammen (alle Songs beider Profile, Lerneffekt gemittelt).
+    static Profile merge (const Profile& a, const Profile& b, const std::string& newName);
 };
 
 // Das, womit der aktuelle Mix verglichen wird: ganzes Profil oder ein einzelner Song.

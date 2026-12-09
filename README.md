@@ -17,6 +17,14 @@ und sagt dir konkret, was du ändern sollst.
 - **A/B-Player**: Referenz laden, per Knopf zwischen Mix und Referenz umschalten (Lautstärke automatisch angeglichen),
   Marker setzen, Loop, Sprung zu beliebigen Stellen.
 
+## Profile teilen
+
+- **Exportieren** schreibt eine `.afgprofile`-Datei mit Messwerten, Autor und Beschreibung. Kein Audio und keine Ordnernamen vom
+  eigenen Rechner sind darin.
+- **Importieren** übernimmt das Profil eines Kollegen. Bei jedem Song steht, von wem er stammt.
+- **Zusammenführen** macht aus zwei Profilen ein neues (z. B. eigenes Mahali + Klassik vom Kollegen). Die Originale bleiben.
+- **Info bearbeiten** setzt den eigenen Namen und eine Beschreibung des Stils.
+
 ## Zwei Plugins: Assistant und Connector
 
 - **Abbassy Assistant** kommt auf den **Master**. Er misst die Summe, vergleicht sie mit deinem Profil und gibt die Hinweise.
