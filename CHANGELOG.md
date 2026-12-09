@@ -3,6 +3,13 @@
 Schema: **Hauptversion.Neue Funktion.Fehlerkorrektur**, zum Beispiel 1.3.0 (neue Funktion) und 1.3.1 (nur Fehler behoben).
 Jede veröffentlichte Version steht unter *Releases* auf GitHub und bleibt dauerhaft zum Download erhalten.
 
+## 1.5.0
+- Fester Datenordner (Standard: Dokumente/Abbassy Assistant). Darin: `Messwerte/` (ein .afgprofile je Stil) und `Referenzsongs/<Stil>/` (Kopien deiner Songs). Neue Stile bekommen automatisch einen eigenen Unterordner.
+- "Songs hinzufügen" kopiert den Song in den Ordner des Stils (das Original bleibt unberührt) und misst die Kopie. Gleichnamige Dateien werden nie überschrieben.
+- Pfade werden relativ zum Datenordner gespeichert. Ordner zippen, auf einem anderen Rechner entpacken, im Reiter Profile unter "Datenordner" auswählen: alles ist sofort da.
+- Reiter Profile > Datenordner: Ordner im Finder zeigen, neue Songs aus dem Stil-Ordner einlesen (Songs, die du von Hand hineingelegt hast), anderen Datenordner wählen.
+- Alte Messwerte (aus Application Support) werden beim ersten Start einmal in den neuen Ordner kopiert.
+
 ## 1.4.0
 Wichtig: Beide Plugins (Assistant und Connector) auf 1.4.0 aktualisieren. Ältere Connectors sprechen nicht mit dem neuen Assistant.
 - Messung läuft jetzt gleitend: erste Hinweise nach 25 Sekunden, danach laufend neu berechnet aus den letzten 60 Sekunden. Nichts wird gelöscht. "Von vorn messen beim Start" ist standardmäßig aus. "Neu messen" bleibt.

@@ -833,10 +833,12 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     songList.setModel (&songModel);
     songList.setRowHeight (30);
     for (auto* b : { &newProfileButton, &deleteProfileButton, &importProfileButton, &exportProfileButton,
-                     &infoProfileButton, &mergeProfileButton, &addSongsButton, &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton, &titlesButton })
+                     &infoProfileButton, &mergeProfileButton, &addSongsButton, &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton, &titlesButton, &dataFolderButton })
         addAndMakeVisible (b);
-    titlesButton.setButtonText ("Titelliste ...");
+    titlesButton.setButtonText ("Titelliste");
     titlesButton.onClick = [this] { titleListMenu(); };
+    dataFolderButton.setButtonText (juce::String::fromUTF8 ("Datenordner"));
+    dataFolderButton.onClick = [this] { dataFolderMenu(); };
     addMixButton2.setButtonText (juce::String::fromUTF8 ("Mix als Vorbild aufnehmen"));
 
     newProfileButton.onClick = [this]
@@ -938,8 +940,8 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     {
         const int pi = currentProfileIndex(), row = songList.getSelectedRow();
         if (pi < 0 || row < 0 || row >= (int) proc.profiles.get (pi).songs.size()) return;
-        const juce::File f (utf8 (proc.profiles.get (pi).songs[(size_t) row].path));
-        if (! f.existsAsFile()) { showToast (juce::String::fromUTF8 ("Die Originaldatei wurde nicht gefunden (verschoben oder gelöscht).")); return; }
+        const juce::File f = proc.profiles.resolveSongPath (proc.profiles.get (pi).songs[(size_t) row].path);
+        if (f == juce::File() || ! f.existsAsFile()) { showToast (juce::String::fromUTF8 ("Die Originaldatei wurde nicht gefunden (verschoben oder gelöscht).")); return; }
         proc.loadReferenceAsync (f);
         showToast (juce::String::fromUTF8 ("Wird als B-Referenz geladen ..."));
     };
@@ -1083,7 +1085,7 @@ void AbbassyEditor::updateTabVisibility()
     for (auto* c : std::initializer_list<juce::Component*> { &profileList, &songList, &newProfileButton, &deleteProfileButton,
                                                               &importProfileButton, &exportProfileButton, &infoProfileButton,
                                                               &mergeProfileButton, &addSongsButton,
-                                                              &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton, &titlesButton })
+                                                              &removeSongButton, &listenSongButton, &addMixButton2, &resetLearnedButton, &titlesButton, &dataFolderButton })
         c->setVisible (profile);
     if (profile)
     {
@@ -1229,6 +1231,7 @@ void AbbassyEditor::addSongFiles (const juce::Array<juce::File>& files)
     if (pi < 0 || files.isEmpty())
         return;
     const auto profileName = juce::String (proc.profiles.get (pi).name);
+    const auto destDir = proc.profiles.songsDirectory (profileName);
 
     auto* p = &proc;
     auto alive = proc.aliveFlag();
@@ -1237,7 +1240,7 @@ void AbbassyEditor::addSongFiles (const juce::Array<juce::File>& files)
     proc.jobsRunning += 1;
     proc.jobProgress = 0.0f;
 
-    proc.jobs().addJob ([p, alive, safe, files, profileName, total]
+    proc.jobs().addJob ([p, alive, safe, files, profileName, destDir, total]
     {
         for (int i = 0; i < total; ++i)
         {
@@ -1245,7 +1248,11 @@ void AbbassyEditor::addSongFiles (const juce::Array<juce::File>& files)
                 break;
             afg::Snapshot measured;
             juce::String err;
-            const auto file = files[i];
+            const auto original = files[i];
+            // Kopie in den Datenordner (Unterordner des Stils); gemessen wird die Kopie.
+            auto file = ProfileStore::copyIntoFolder (original, destDir);
+            if (file == juce::File())
+                file = original;   // Kopieren nicht möglich: Original verwenden
             const bool ok = ReferenceLoader::measure (file, p->formatManager, measured, p->cancelJobs,
                                                       [p, i, total] (float pr) { p->jobProgress = ((float) i + pr) / (float) total; }, &err);
             juce::MessageManager::callAsync ([p, alive, safe, file, measured, ok, err, i, total, profileName]
@@ -1257,7 +1264,7 @@ void AbbassyEditor::addSongFiles (const juce::Array<juce::File>& files)
                 {
                     afg::SongEntry e;
                     e.name = file.getFileNameWithoutExtension().toStdString();
-                    e.path = file.getFullPathName().toStdString();
+                    e.path = p->profiles.storedSongPath (file);
                     e.snap = measured;
                     auto& prof = p->profiles.get (idx);
                     prof.songs.push_back (e);
@@ -1434,6 +1441,63 @@ void AbbassyEditor::showHelp (bool show)
     helpCloseButton.setVisible (show);
     if (show) { helpView.toFront (false); helpCloseButton.toFront (false); }
     resized();
+}
+
+void AbbassyEditor::dataFolderMenu()
+{
+    const auto root = proc.profiles.rootDirectory();
+    juce::PopupMenu menu;
+    menu.addItem (100, root.getFullPathName(), false, false);
+    menu.addSeparator();
+    menu.addItem (1, juce::String::fromUTF8 ("Im Finder anzeigen"));
+    menu.addItem (2, juce::String::fromUTF8 ("Neue Songs aus dem Stil-Ordner einlesen"));
+    menu.addItem (3, juce::String::fromUTF8 ("Anderen Datenordner wählen ..."));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&dataFolderButton),
+                        [this, root] (int result)
+                        {
+                            if (result == 1)
+                            {
+                                root.revealToUser();
+                            }
+                            else if (result == 2)
+                            {
+                                const int pi = currentProfileIndex();
+                                if (pi < 0) { showToast (juce::String::fromUTF8 ("Wähle zuerst ein Profil.")); return; }
+                                const auto dir = proc.profiles.songsDirectory (juce::String (proc.profiles.get (pi).name));
+                                juce::Array<juce::File> fresh;
+                                for (auto& f : dir.findChildFiles (juce::File::findFiles, false,
+                                                                   "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.aac;*.ogg"))
+                                {
+                                    bool known = false;
+                                    for (auto& s : proc.profiles.get (pi).songs)
+                                        if (proc.profiles.resolveSongPath (s.path) == f)
+                                            known = true;
+                                    if (! known)
+                                        fresh.add (f);
+                                }
+                                if (fresh.isEmpty())
+                                    showToast (juce::String::fromUTF8 ("Keine neuen Songs im Ordner dieses Stils gefunden."));
+                                else
+                                    addSongFiles (fresh);
+                            }
+                            else if (result == 3)
+                            {
+                                chooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Datenordner wählen (z. B. entpackter Abbassy-Ordner)"), root);
+                                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                                      [this] (const juce::FileChooser& fc)
+                                                      {
+                                                          const auto f = fc.getResult();
+                                                          if (f == juce::File()) return;
+                                                          if (proc.profiles.setRootDirectory (f))
+                                                          {
+                                                              profileChanged();
+                                                              showToast (juce::String::fromUTF8 ("Datenordner gewechselt: ") + f.getFullPathName());
+                                                          }
+                                                          else
+                                                              showToast (juce::String::fromUTF8 ("Dieser Ordner kann nicht benutzt werden."));
+                                                      });
+                            }
+                        });
 }
 
 void AbbassyEditor::titleListMenu()
@@ -1980,7 +2044,10 @@ void AbbassyEditor::resized()
         b3.removeFromLeft (6);
         mergeProfileButton.setBounds (b3);
         buttons.removeFromTop (8);
-        titlesButton.setBounds (buttons.removeFromTop (30));
+        auto b4 = buttons.removeFromTop (30);
+        titlesButton.setBounds (b4.removeFromLeft (b4.getWidth() / 2 - 3));
+        b4.removeFromLeft (6);
+        dataFolderButton.setBounds (b4);
 
         auto c = centerArea.reduced (14, 0);
         c.removeFromTop (34);

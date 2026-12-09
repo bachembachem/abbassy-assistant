@@ -219,6 +219,7 @@ private:
     void showHelp (bool show);
     void showProtocol (bool show);
     void titleListMenu();
+    void dataFolderMenu();
     void updateLive();
     void layoutCombos();
     int currentProfileIndex() const { return proc.selectedProfileIndex(); }
@@ -280,7 +281,7 @@ private:
                      infoProfileButton { "Info bearbeiten" }, mergeProfileButton { "Zusammenf\u00fchren" };
     juce::TextButton addSongsButton { "Songs hinzufuegen..." }, removeSongButton { "Entfernen" },
                      listenSongButton { "Als B-Referenz laden" }, addMixButton2 { "Aktuellen Mix aufnehmen" },
-                     resetLearnedButton { "Gelerntes zuruecksetzen" }, titlesButton { "Titelliste" };
+                     resetLearnedButton { "Gelerntes zuruecksetzen" }, titlesButton { "Titelliste" }, dataFolderButton { "Datenordner" };
 
     juce::Rectangle<int> leftArea, centerArea, rightArea, headerArea, ideaArea;
 

@@ -105,7 +105,10 @@ int main (int argc, char** argv)
     out.createDirectory();
     const double fs = 44100.0;
 
-    // Eigener Profilordner für den Test, damit nichts Echtes überschrieben wird
+    // Eigener Datenordner für den Test, damit nichts Echtes überschrieben wird
+    const juce::File dataDir = out.getChildFile ("datenordner");
+    dataDir.deleteRecursively();
+    setenv ("ABBASSY_DATA_DIR", dataDir.getFullPathName().toRawUTF8(), 1);
     AbbassyProcessor proc;
     proc.prepareToPlay (fs, 512);
     check (proc.profiles.size() >= 3, "Startprofile (Mahali, Mahali + Drums, Ballade) vorhanden");
@@ -118,7 +121,44 @@ int main (int argc, char** argv)
     auto f2 = writeWav (out.getChildFile ("ref2.wav"), s2, fs);
     auto f3 = writeWav (out.getChildFile ("ref3.wav"), s3, fs);
 
-    const int pi = proc.profiles.create ("Testprofil");
+    int pi = proc.profiles.create ("Testprofil");
+    proc.profiles.save (pi);
+
+    // --- Datenordner: Struktur, Kopie, relative Pfade, Umzug ------------------------------------
+    check (dataDir.getChildFile ("Messwerte").isDirectory(), "Datenordner: Unterordner Messwerte");
+    check (dataDir.getChildFile ("Referenzsongs").getChildFile ("Testprofil").isDirectory(), "Datenordner: Stil-Unterordner angelegt");
+    check (dataDir.getChildFile ("LIES MICH.txt").existsAsFile(), "Datenordner: Lies-mich vorhanden");
+    {
+        const auto copy = ProfileStore::copyIntoFolder (f1, proc.profiles.songsDirectory ("Testprofil"));
+        check (copy.existsAsFile() && copy != f1 && copy.getParentDirectory() == proc.profiles.songsDirectory ("Testprofil"),
+               "Song wurde in den Stil-Ordner kopiert, Original bleibt");
+        const auto again = ProfileStore::copyIntoFolder (f1, proc.profiles.songsDirectory ("Testprofil"));
+        check (again != copy && again.existsAsFile(), "Zweite Kopie bekommt eigenen Namen (nichts wird überschrieben)");
+        const auto stored = proc.profiles.storedSongPath (copy);
+        check (stored == "Referenzsongs/Testprofil/ref1.wav", "Gespeicherter Pfad ist relativ zum Datenordner");
+        check (proc.profiles.resolveSongPath (stored) == copy, "Relativer Pfad wird wieder gefunden");
+        check (proc.profiles.resolveSongPath (f1.getFullPathName().toStdString()) == f1, "Absoluter Pfad bleibt gültig");
+
+        // Umzug: ganzen Ordner verschieben, neuen Ordner wählen -> Messwerte und Songs sind da
+        const int ti = proc.profiles.create ("Umzugstest");
+        afg::SongEntry se; se.name = "ref1"; se.path = stored; se.snap = afg::Snapshot{};
+        proc.profiles.get (ti).songs.push_back (se);
+        proc.profiles.save (ti);
+        const auto moved = out.getChildFile ("datenordner_umgezogen");
+        moved.deleteRecursively();
+        check (dataDir.copyDirectoryTo (moved), "Datenordner kopiert (wie Zip entpacken)");
+        check (proc.profiles.setRootDirectory (moved), "Anderen Datenordner gewählt");
+        const int ni = proc.profiles.indexOfName ("Umzugstest");
+        check (ni >= 0 && proc.profiles.get (ni).songs.size() == 1, "Profil mit Song im neuen Ordner gefunden");
+        check (proc.profiles.resolveSongPath (proc.profiles.get (ni).songs[0].path).existsAsFile(),
+               "Song-Datei liegt im neuen Ordner und wird gefunden");
+        // zurück, damit der Rest des Tests im bekannten Ordner weiterläuft
+        proc.profiles.setRootDirectory (dataDir);
+        juce::File (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                        .getChildFile ("Abbassy Assistant").getChildFile ("datenordner.txt")).deleteFile();
+        proc.profiles.remove (proc.profiles.indexOfName ("Umzugstest"));
+        pi = proc.profiles.indexOfName ("Testprofil");
+    }
     std::atomic<bool> noCancel { false };
     for (auto& f : { f1, f2, f3 })
     {

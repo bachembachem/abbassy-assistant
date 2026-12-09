@@ -64,3 +64,8 @@ ctest --test-dir build
 Das Plugin nutzt das Framework JUCE (AGPLv3 oder kommerzielle Lizenz). Für den privaten Gebrauch und zum Testen unter
 Freunden ist das unproblematisch. Wer das Plugin öffentlich verbreiten oder verkaufen will, muss entweder den
 Quellcode ebenfalls unter AGPLv3 veröffentlichen oder eine JUCE-Lizenz erwerben.
+
+
+## Datenordner (ab 1.5.0)
+Alles liegt in einem Ordner (Standard: Dokumente/Abbassy Assistant):
+`Messwerte/` (ein .afgprofile je Stil) und `Referenzsongs/<Stil>/` (Kopien der Songs). Zum Mitnehmen oder Teilen den Ordner zippen und auf dem anderen Rechner im Reiter Profile unter "Datenordner" auswählen.
