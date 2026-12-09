@@ -1,0 +1,127 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+#include "Advisor.h"
+#include "ProfileStore.h"
+#include "ReferenceLoader.h"
+
+class AbbassyProcessor : public juce::AudioProcessor
+{
+public:
+    AbbassyProcessor();
+    ~AbbassyProcessor() override;
+
+    //==============================================================================
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "Abbassy Assistant"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    //==============================================================================
+    // Messung des eigenen Mixes
+    afg::Snapshot getSnapshot() const;
+    void resetAnalysis() { resetRequested = true; }
+    std::atomic<bool> autoReset { true };       // beim Start der Wiedergabe von vorn messen
+
+    // Referenz-Player (A = eigener Mix, B = Referenzsong)
+    void loadReferenceAsync (const juce::File& file);
+    std::shared_ptr<RefData> getReference() const { return currentRef; }
+    bool isLoadingReference() const { return loadingRef.load(); }
+    float loadProgress() const { return loadProgressValue.load(); }
+    juce::String takeLoadError();                // leer, wenn kein Fehler
+    void seekReference (double seconds) { seekRequestSec = seconds; }
+    void clearRetired();                          // Message-Thread: alte Referenzen freigeben
+
+    std::atomic<bool> refPlaying { false };
+    std::atomic<bool> abIsB { false };
+    std::atomic<bool> refLoop { false };
+    std::atomic<bool> matchLoudness { true };
+    std::atomic<float> refTrimDb { 0.0f };
+    std::atomic<double> refPosSec { 0.0 };
+    std::atomic<double> loopStartSec { 0.0 }, loopEndSec { 0.0 };
+    std::atomic<float> matchGainDb { 0.0f };
+    std::array<double, 4> markers { { -1.0, -1.0, -1.0, -1.0 } };   // nur Message-Thread
+
+    // Profile & Ziel
+    ProfileStore profiles;
+    juce::String selectedProfile;
+    int selectedTargetSong = -1;                  // -1 = ganzes Profil
+    int activeTab = 0;
+    juce::AudioFormatManager formatManager;
+    afg::Target currentTarget() const;
+    int selectedProfileIndex() const { return profiles.indexOfName (selectedProfile); }
+
+    // Hintergrundjobs (Profil-Analyse)
+    juce::ThreadPool& jobs() { return pool; }
+    std::atomic<bool> cancelJobs { false };
+    std::shared_ptr<std::atomic<bool>> aliveFlag() const { return alive; }
+    std::atomic<float> jobProgress { 0.0f };
+    std::atomic<int> jobsRunning { 0 };
+    juce::String jobStatus;                       // nur Message-Thread
+
+private:
+    class AnalysisThread;
+    friend class AnalysisThread;
+
+    void pushToAnalysis (const float* l, const float* r, int n);
+    void processReference (juce::AudioBuffer<float>& buffer);
+    void setReference (std::shared_ptr<RefData> ref);
+
+    // Analyse
+    std::unique_ptr<AnalysisThread> analysisThread;
+    juce::AbstractFifo fifo { 1 << 18 };
+    std::vector<float> fifoL, fifoR;
+    std::atomic<bool> resetRequested { false };
+    std::atomic<double> hostSampleRate { 0.0 };
+    mutable juce::SpinLock snapLock;
+    afg::Snapshot published;
+    bool wasPlaying = false;
+
+    // Referenz
+    juce::ThreadPool pool { 1 };
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+    std::shared_ptr<RefData> currentRef;              // Message-Thread
+    std::shared_ptr<RefData> pendingRef;              // unter refLock
+    std::shared_ptr<RefData> audioRef;                // Audio-Thread
+    std::vector<std::shared_ptr<RefData>> retired;    // unter refLock
+    juce::SpinLock refLock;
+    std::atomic<int> refVersion { 0 };
+    int audioRefVersion = 0;
+    std::atomic<float> refLufs { -70.0f };
+    std::atomic<double> seekRequestSec { -1.0 };
+    std::atomic<bool> loadingRef { false };
+    std::atomic<float> loadProgressValue { 0.0f };
+    juce::CriticalSection errorLock;
+    juce::String loadError;
+
+    double refPos = 0.0;                              // Audio-Thread, in Samples der Referenz
+    double hostRate = 44100.0;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> abMix { 0.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> refGain { 1.0f };
+    juce::File pendingStateRefFile;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AbbassyProcessor)
+};

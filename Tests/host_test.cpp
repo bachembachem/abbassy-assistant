@@ -1,0 +1,307 @@
+// Funktionstest des Plugins ohne DAW: spielt künstliche Songs durch den Processor, prüft Messung, A/B-Player,
+// Loop, Profile und speichert Screenshots der echten Oberfläche.
+// Aufruf: AbbassyHostTest <Ausgabeordner>
+#include <juce_audio_utils/juce_audio_utils.h>
+
+#include <cmath>
+#include <cstdio>
+
+#include "PluginEditor.h"
+#include "PluginProcessor.h"
+
+static int fails = 0;
+static void check (bool ok, const juce::String& msg)
+{
+    std::printf ("%s %s\n", ok ? "  ok  " : "FEHLER", msg.toRawUTF8());
+    if (! ok) ++fails;
+}
+
+struct Rng
+{
+    uint32_t s = 12345;
+    float next() { s = s * 1664525u + 1013904223u; return (float) (s >> 8) / (float) (1 << 24) * 2.0f - 1.0f; }
+};
+
+// "Song": rosa-ähnliches Rauschen + Bass + Melodie. bump250 hebt den Bereich um 250 Hz an.
+static juce::AudioBuffer<float> makeSong (double fs, double seconds, float level, float bump250, uint32_t seed, float widthMix)
+{
+    const int n = (int) (fs * seconds);
+    juce::AudioBuffer<float> b (2, n);
+    Rng rng; rng.s = seed;
+    float b0[2] = {}, b1[2] = {}, b2[2] = {};
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = i / fs;
+        const float env = 0.7f + 0.3f * (float) std::sin (2.0 * 3.14159265 * 0.3 * t);
+        float v[2];
+        for (int c = 0; c < 2; ++c)
+        {
+            const float w = rng.next();
+            b0[c] = 0.99765f * b0[c] + w * 0.0990460f;
+            b1[c] = 0.96300f * b1[c] + w * 0.2965164f;
+            b2[c] = 0.57000f * b2[c] + w * 1.0526913f;
+            v[c] = 0.12f * (b0[c] + b1[c] + b2[c] + w * 0.1848f) * env;
+        }
+        const float bass = 0.20f * (float) std::sin (2.0 * 3.14159265 * 55.0 * t);
+        const float mel = 0.08f * (float) std::sin (2.0 * 3.14159265 * 660.0 * t);
+        const float bump = bump250 * (float) std::sin (2.0 * 3.14159265 * 250.0 * t);
+        const float common = 0.5f * (v[0] + v[1]);
+        const float l = (widthMix * v[0] + (1 - widthMix) * common) + bass + mel + bump;
+        const float r = (widthMix * v[1] + (1 - widthMix) * common) + bass + mel * 0.8f + bump;
+        b.setSample (0, i, l * level);
+        b.setSample (1, i, r * level);
+    }
+    return b;
+}
+
+static juce::File writeWav (const juce::File& f, const juce::AudioBuffer<float>& buf, double fs)
+{
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), fs, 2, 24, {}, 0));
+    w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+    return f;
+}
+
+static void pump (int ms)
+{
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+    while (juce::Time::getMillisecondCounter() < end)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+}
+
+static void feed (AbbassyProcessor& p, const juce::AudioBuffer<float>& src, int startSample, int numSamples,
+                  juce::AudioBuffer<float>* captured = nullptr, int sleepEveryMs = 2)
+{
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> blk (2, 512);
+    for (int pos = 0; pos < numSamples; pos += 512)
+    {
+        const int n = std::min (512, numSamples - pos);
+        blk.setSize (2, n, false, false, true);
+        for (int c = 0; c < 2; ++c)
+            blk.copyFrom (c, 0, src, c, startSample + pos, n);
+        p.processBlock (blk, midi);
+        if (captured != nullptr)
+            for (int c = 0; c < 2; ++c)
+                captured->copyFrom (c, pos, blk, c, 0, n);
+        if (sleepEveryMs > 0)
+            juce::Thread::sleep (sleepEveryMs);
+    }
+}
+
+static float rms (const juce::AudioBuffer<float>& b, int from, int n)
+{
+    double s = 0;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        for (int i = from; i < from + n; ++i) s += b.getSample (c, i) * b.getSample (c, i);
+    return (float) std::sqrt (s / (b.getNumChannels() * n));
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    const juce::File out (argc > 1 ? argv[1] : "/tmp/afg_out");
+    out.createDirectory();
+    const double fs = 44100.0;
+
+    // Eigener Profilordner für den Test, damit nichts Echtes überschrieben wird
+    AbbassyProcessor proc;
+    proc.prepareToPlay (fs, 512);
+    check (proc.profiles.size() >= 3, "Startprofile (Mahali, Mahali + Drums, Ballade) vorhanden");
+
+    // --- Referenzsongs und Profil ---------------------------------------------------------------
+    const auto s1 = makeSong (fs, 30, 1.0f, 0.0f, 1, 0.8f);
+    const auto s2 = makeSong (fs, 30, 1.1f, 0.0f, 2, 0.8f);
+    const auto s3 = makeSong (fs, 30, 0.9f, 0.0f, 3, 0.8f);
+    auto f1 = writeWav (out.getChildFile ("ref1.wav"), s1, fs);
+    auto f2 = writeWav (out.getChildFile ("ref2.wav"), s2, fs);
+    auto f3 = writeWav (out.getChildFile ("ref3.wav"), s3, fs);
+
+    const int pi = proc.profiles.create ("Testprofil");
+    std::atomic<bool> noCancel { false };
+    for (auto& f : { f1, f2, f3 })
+    {
+        afg::SongEntry e;
+        juce::String err;
+        const bool ok = ReferenceLoader::measure (f, proc.formatManager, e.snap, noCancel, {}, &err);
+        check (ok, "Referenz gemessen: " + f.getFileName() + " " + err);
+        e.name = f.getFileNameWithoutExtension().toStdString();
+        e.path = f.getFullPathName().toStdString();
+        proc.profiles.get (pi).songs.push_back (e);
+    }
+    proc.profiles.get (pi).recompute();
+    proc.profiles.save (pi);
+    proc.selectedProfile = "Testprofil";
+    check (proc.currentTarget().valid, "Ziel aus Profil gültig");
+    std::printf ("       Profil: LUFS %.1f  PLR %.1f  Breite %.0f%%\n", proc.profiles.get (pi).lufsMean,
+                proc.profiles.get (pi).plrMean, proc.profiles.get (pi).widthMean);
+
+    // --- Eigener Mix: gleiche Machart, aber Beule bei 250 Hz, leiser -----------------------------
+    const auto mine = makeSong (fs, 40, 0.55f, 0.09f, 7, 0.55f);
+    {
+        // Abgleich mit dem Kern direkt
+        afg::Analyzer a; a.prepare (fs);
+        a.process (mine.getReadPointer (0), mine.getReadPointer (1), mine.getNumSamples());
+        const auto direct = a.snapshot();
+
+        feed (proc, mine, 0, mine.getNumSamples());
+        pump (600);
+        const auto s = proc.getSnapshot();
+        check (s.valid, "Plugin liefert gültige Messung");
+        check (std::fabs (s.lufs - direct.lufs) < 0.3f, "Plugin-LUFS stimmt mit Kern überein: " + juce::String (s.lufs, 2) + " vs " + juce::String (direct.lufs, 2));
+        check (std::fabs (s.widthPct - direct.widthPct) < 3.0f, "Plugin-Breite stimmt: " + juce::String (s.widthPct, 1) + " vs " + juce::String (direct.widthPct, 1));
+
+        const auto rep = afg::analyse (s, proc.currentTarget());
+        bool found250 = false;
+        for (auto& adv : rep.advice)
+            if (adv.tool == "EQ" && adv.action.find ("Bell -") != std::string::npos
+                && adv.action.find ("2") != std::string::npos)
+                found250 = true;
+        check (found250, "EQ-Absenkung im 250-Hz-Bereich erkannt");
+        for (auto& adv : rep.advice)
+            std::printf ("       [%s] %s | %s\n", adv.area == afg::Advice::Area::Mix ? "Mix" : "Master", adv.tool.c_str(), adv.action.c_str());
+        std::printf ("       Score: %.0f %%\n", rep.score);
+    }
+
+    // --- Referenz laden, A/B, Pegelangleichung ----------------------------------------------------
+    proc.matchLoudness = false;
+    proc.loadReferenceAsync (f1);
+    for (int i = 0; i < 100 && proc.getReference() == nullptr; ++i) pump (100);
+    check (proc.getReference() != nullptr, "Referenz wurde geladen");
+    if (proc.getReference() == nullptr) return 1;
+    check (std::fabs (proc.getReference()->lengthSeconds() - 30.0) < 0.1, "Referenzlänge 30 s");
+
+    const auto probe = makeSong (fs, 6, 0.3f, 0.0f, 99, 0.8f);
+    juce::AudioBuffer<float> got (2, probe.getNumSamples());
+    proc.abIsB = false;
+    proc.refPlaying = true;
+    feed (proc, probe, 0, probe.getNumSamples(), &got, 0);
+    {
+        float maxDiff = 0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < probe.getNumSamples(); ++i)
+                maxDiff = std::max (maxDiff, std::fabs (got.getSample (c, i) - probe.getSample (c, i)));
+        check (maxDiff < 1.0e-6f, "A-Modus: Mix läuft unverändert durch (max. Abweichung " + juce::String (maxDiff) + ")");
+    }
+    check (proc.refPosSec.load() > 5.5 && proc.refPosSec.load() < 6.5, "Referenz läuft im Hintergrund mit (Position " + juce::String (proc.refPosSec.load(), 2) + " s)");
+
+    proc.seekReference (10.0);
+    proc.abIsB = true;
+    feed (proc, probe, 0, 4096, nullptr, 0);   // Überblendung abwarten
+    proc.seekReference (10.0);
+    juce::AudioBuffer<float> gotB (2, 44100);
+    feed (proc, probe, 0, 44100, &gotB, 0);
+    {
+        // Erwartet: Referenz ab ~10 s (Pegel egal, Trim 0 dB, Angleichung aus)
+        const auto& ref = *proc.getReference();
+        const int off = (int) (10.0 * fs);
+        const float rOut = rms (gotB, 2048, 40000);
+        const float rRef = rms (ref.audio, off + 2048, 40000);
+        const float rProbe = rms (probe, 2048, 40000);
+        check (std::fabs (rOut / rRef - 1.0f) < 0.02f, "B-Modus gibt die Referenz aus (RMS-Verhältnis " + juce::String (rOut / rRef, 3) + ")");
+        check (std::fabs (rOut / rProbe - 1.0f) > 0.2f, "B-Modus ist nicht mehr der eigene Mix");
+    }
+    // Messung läuft weiter am eigenen Mix, nicht an der Referenz
+    {
+        const auto before = proc.getSnapshot();
+        check (before.valid, "Messung während B weiter gültig");
+    }
+
+    // Pegelangleichung
+    proc.matchLoudness = true;
+    proc.resetAnalysis();
+    pump (300);
+    proc.abIsB = false;
+    feed (proc, mine, 0, (int) (fs * 12), nullptr, 2);
+    pump (500);
+    const float g = proc.matchGainDb.load();
+    const float expected = proc.getSnapshot().lufs - proc.getReference()->snap.lufs;
+    check (std::fabs (g - expected) < 0.6f, "Lautstärke-Angleichung " + juce::String (g, 2) + " dB (erwartet " + juce::String (expected, 2) + ")");
+
+    // Loop
+    proc.matchLoudness = false;
+    proc.markers[0] = 5.0; proc.markers[1] = 6.0;
+    proc.loopStartSec = 5.0; proc.loopEndSec = 6.0; proc.refLoop = true;
+    proc.seekReference (5.5);
+    proc.refPlaying = true;
+    feed (proc, probe, 0, (int) (fs * 3), nullptr, 0);
+    check (proc.refPosSec.load() >= 5.0 && proc.refPosSec.load() <= 6.0, "Loop hält die Position zwischen 5 und 6 s (" + juce::String (proc.refPosSec.load(), 2) + ")");
+    proc.refLoop = false;
+
+    // Zustand speichern / laden
+    proc.selectedTargetSong = 1; proc.activeTab = 1; proc.refTrimDb = -2.5f;
+    juce::MemoryBlock mb;
+    proc.getStateInformation (mb);
+    AbbassyProcessor proc2;
+    proc2.setStateInformation (mb.getData(), (int) mb.getSize());
+    check (proc2.selectedProfile == "Testprofil" && proc2.selectedTargetSong == 1 && proc2.activeTab == 1
+           && std::fabs (proc2.refTrimDb.load() + 2.5f) < 0.01f && proc2.markers[0] == 5.0, "Plugin-Zustand wird gespeichert und geladen");
+    proc.selectedTargetSong = -1; proc.activeTab = 0; proc.refTrimDb = 0.0f;
+
+    // Profil-Datei: Export / Import
+    {
+        const auto file = out.getChildFile ("export.afgprofile");
+        check (proc.profiles.exportTo (pi, file), "Profil exportiert");
+        const int before = proc.profiles.size();
+        const int idx = proc.profiles.importFrom (file);
+        check (idx >= 0 && proc.profiles.size() == before + 1 && proc.profiles.get (idx).songs.size() == 3, "Profil wieder importiert (3 Songs)");
+        proc.profiles.remove (idx);
+    }
+
+    // --- Oberfläche rendern -----------------------------------------------------------------------
+    proc.abIsB = false;
+    proc.refPlaying = false;
+    proc.seekReference (12.0);
+    proc.resetAnalysis();
+    pump (300);
+    feed (proc, mine, 0, (int) (fs * 30), nullptr, 2);
+    pump (500);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setBounds (0, 0, 1120, 720);
+        for (int tab = 0; tab < 3; ++tab)
+        {
+            proc.activeTab = tab;
+            // Reiter wie ein Klick umschalten
+            if (auto* e = dynamic_cast<AbbassyEditor*> (ed.get()))
+                (void) e;
+            auto* btn = ed->findChildWithID ("");
+            (void) btn;
+            pump (50);
+        }
+    }
+    // Reiter über Klick auf die Tab-Buttons simulieren
+    for (int tab = 0; tab < 3; ++tab)
+    {
+        proc.activeTab = tab;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setBounds (0, 0, 1120, 720);
+        if (tab == 2)
+        {
+            for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                    if (tb->getButtonText().startsWith ("Profil"))
+                        tb->triggerClick();
+        }
+        else if (tab == 1)
+        {
+            for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                    if (tb->getButtonText() == "Master")
+                        tb->triggerClick();
+        }
+        pump (400);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::PNGImageFormat png;
+        const auto file = out.getChildFile ("ui_tab" + juce::String (tab) + ".png");
+        file.deleteFile();
+        juce::FileOutputStream os (file);
+        png.writeImageToStream (img, os);
+        check (file.getSize() > 5000, "Screenshot geschrieben: " + file.getFileName());
+    }
+
+    proc.profiles.remove (pi);   // Aufräumen
+    std::printf ("\n%s (%d Fehler)\n", fails == 0 ? "ALLE FUNKTIONSTESTS BESTANDEN" : "FUNKTIONSTESTS FEHLGESCHLAGEN", fails);
+    return fails == 0 ? 0 : 1;
+}

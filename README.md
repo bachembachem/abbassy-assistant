@@ -1,0 +1,46 @@
+# Abbassy Assistant
+
+Mix- und Master-Assistent als Plugin (AU, VST3) für FL Studio auf dem Mac.
+Er vergleicht deinen Mix mit **deinem eigenen Klangprofil** (aus Referenzsongs, die du selbst als perfekt einstufst)
+und sagt dir konkret, was du ändern sollst.
+
+## Was Version 1 kann
+
+- **Messung** des Mixes (auf dem Master-Bus): Frequenzverteilung in Terzbändern, Lautheit (LUFS, nach ITU-R BS.1770),
+  Dynamik (PLR, LRA), Stereobreite, True Peak.
+- **Profile / Stile**: Referenzsongs vom Mac laden (WAV, AIFF, FLAC, MP3, M4A). Aus den Messungen entsteht ein Profil.
+  Eigene Stile jederzeit anlegen (z. B. Mahali, Ballade, The Weeknd). Profile lassen sich exportieren und importieren.
+- **Konkrete Schritte** auf Deutsch, getrennt nach Mix und Master (EQ-Bereiche mit Gain und Q, Stereo, Limiter-Gain,
+  Ceiling, Dynamik).
+- **Lernen**: "Nicht mein Stil" macht das Tool in diesem Frequenzbereich toleranter. "Song ins Profil aufnehmen" nimmt
+  deine eigenen fertigen Songs auf.
+- **A/B-Player**: Referenz laden, per Knopf zwischen Mix und Referenz umschalten (Lautstärke automatisch angeglichen),
+  Marker setzen, Loop, Sprung zu beliebigen Stellen.
+
+## Bauen (macht GitHub automatisch)
+
+Bei jedem Push baut GitHub unter *Actions > Mac-Build* die Mac-Version (Apple Silicon und Intel) und führt vorher die
+automatischen Tests des Analyse-Kerns aus. Das fertige Paket steht danach unter *Artifacts* zum Download bereit.
+
+Lokal (nur für Entwickler):
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build
+```
+
+## Aufbau
+
+| Ordner | Inhalt |
+| --- | --- |
+| `Source/Core` | Analyse-Kern ohne JUCE: Messung, Profile, Empfehlungen (einzeln testbar) |
+| `Source/` | Plugin: Audio-Verarbeitung, A/B-Player, Oberfläche, Profilverwaltung |
+| `Tests/` | Automatische Prüfungen des Kerns (Referenzwerte, Sinus-Tests, Profile) |
+| `installer/` | Installationsskript und Anleitung für den Mac |
+
+## Lizenz-Hinweis
+
+Das Plugin nutzt das Framework JUCE (AGPLv3 oder kommerzielle Lizenz). Für den privaten Gebrauch und zum Testen unter
+Freunden ist das unproblematisch. Wer das Plugin öffentlich verbreiten oder verkaufen will, muss entweder den
+Quellcode ebenfalls unter AGPLv3 veröffentlichen oder eine JUCE-Lizenz erwerben.

@@ -1,0 +1,407 @@
+#include "PluginProcessor.h"
+
+#include "PluginEditor.h"
+
+//==============================================================================
+// Hintergrund-Thread: holt die Audiodaten aus dem FIFO und misst. Der Audio-Thread rechnet nichts.
+class AbbassyProcessor::AnalysisThread : public juce::Thread
+{
+public:
+    explicit AnalysisThread (AbbassyProcessor& o) : juce::Thread ("Abbassy Analyse"), owner (o) {}
+
+    void run() override
+    {
+        std::vector<float> bl (4096), br (4096);
+        afg::Analyzer analyzer;
+        double fs = 0.0;
+        double lastPublish = 0.0;
+
+        while (! threadShouldExit())
+        {
+            const double want = owner.hostSampleRate.load();
+            if (want > 0.0 && want != fs)
+            {
+                fs = want;
+                analyzer.prepare (fs);
+            }
+            if (owner.resetRequested.exchange (false))
+                analyzer.reset();
+
+            int ready = owner.fifo.getNumReady();
+            while (ready > 0 && fs > 0.0)
+            {
+                const int num = std::min (ready, 4096);
+                int s1, z1, s2, z2;
+                owner.fifo.prepareToRead (num, s1, z1, s2, z2);
+                if (z1 + z2 <= 0)
+                    break;
+                std::copy (owner.fifoL.begin() + s1, owner.fifoL.begin() + s1 + z1, bl.begin());
+                std::copy (owner.fifoL.begin() + s2, owner.fifoL.begin() + s2 + z2, bl.begin() + z1);
+                std::copy (owner.fifoR.begin() + s1, owner.fifoR.begin() + s1 + z1, br.begin());
+                std::copy (owner.fifoR.begin() + s2, owner.fifoR.begin() + s2 + z2, br.begin() + z1);
+                owner.fifo.finishedRead (z1 + z2);
+                analyzer.process (bl.data(), br.data(), z1 + z2);
+                ready -= z1 + z2;
+            }
+
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            if (fs > 0.0 && now - lastPublish > 100.0)
+            {
+                lastPublish = now;
+                const auto snap = analyzer.snapshot();
+                {
+                    const juce::SpinLock::ScopedLockType sl (owner.snapLock);
+                    owner.published = snap;
+                }
+
+                // Lautstärke der Referenz an den eigenen Mix angleichen
+                float g = 0.0f;
+                const float rl = owner.refLufs.load();
+                if (owner.matchLoudness.load() && snap.valid && snap.durationSec >= 8.0 && rl > -69.0f)
+                    g = juce::jlimit (-18.0f, 18.0f, snap.lufs - rl);
+                owner.matchGainDb = g;
+            }
+            wait (15);
+        }
+    }
+
+private:
+    AbbassyProcessor& owner;
+};
+
+//==============================================================================
+AbbassyProcessor::AbbassyProcessor()
+    : AudioProcessor (BusesProperties()
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    formatManager.registerBasicFormats();
+    fifoL.assign ((size_t) fifo.getTotalSize(), 0.0f);
+    fifoR.assign ((size_t) fifo.getTotalSize(), 0.0f);
+    retired.reserve (16);
+
+    if (profiles.size() > 0)
+        selectedProfile = juce::String (profiles.get (0).name);
+
+    analysisThread = std::make_unique<AnalysisThread> (*this);
+    analysisThread->startThread (juce::Thread::Priority::low);
+}
+
+AbbassyProcessor::~AbbassyProcessor()
+{
+    alive->store (false);
+    cancelJobs = true;
+    pool.removeAllJobs (true, 5000);
+    analysisThread->stopThread (2000);
+}
+
+bool AbbassyProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    return layouts.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
+        && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void AbbassyProcessor::prepareToPlay (double sampleRate, int)
+{
+    hostRate = sampleRate;
+    hostSampleRate = sampleRate;
+    abMix.reset (sampleRate, 0.02);
+    abMix.setCurrentAndTargetValue (abIsB.load() ? 1.0f : 0.0f);
+    refGain.reset (sampleRate, 0.05);
+    refGain.setCurrentAndTargetValue (1.0f);
+    resetRequested = true;
+}
+
+void AbbassyProcessor::pushToAnalysis (const float* l, const float* r, int n)
+{
+    int s1, z1, s2, z2;
+    fifo.prepareToWrite (n, s1, z1, s2, z2);
+    if (z1 > 0)
+    {
+        std::copy (l, l + z1, fifoL.begin() + s1);
+        std::copy (r, r + z1, fifoR.begin() + s1);
+    }
+    if (z2 > 0)
+    {
+        std::copy (l + z1, l + z1 + z2, fifoL.begin() + s2);
+        std::copy (r + z1, r + z1 + z2, fifoR.begin() + s2);
+    }
+    fifo.finishedWrite (z1 + z2);
+}
+
+static inline float hermite (const float* d, int len, double pos)
+{
+    const int i = (int) pos;
+    const float f = (float) (pos - i);
+    auto at = [d, len] (int k) { return d[juce::jlimit (0, len - 1, k)]; };
+    const float y0 = at (i - 1), y1 = at (i), y2 = at (i + 1), y3 = at (i + 2);
+    const float c1 = 0.5f * (y2 - y0);
+    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * f + c2) * f + c1) * f + y1;
+}
+
+void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    const int nch = buffer.getNumChannels();
+    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
+        buffer.clear (ch, 0, n);
+    if (nch == 0 || n == 0)
+        return;
+
+    // Wiedergabe von vorn gestartet -> neu messen
+    if (auto* ph = getPlayHead())
+    {
+        if (auto pos = ph->getPosition())
+        {
+            const bool playing = pos->getIsPlaying();
+            if (playing && ! wasPlaying && autoReset.load())
+            {
+                const auto t = pos->getTimeInSeconds();
+                if (! t.hasValue() || *t < 0.25)
+                    resetRequested = true;
+            }
+            wasPlaying = playing;
+        }
+    }
+
+    // Gemessen wird immer der eigene Mix (Eingang), auch wenn gerade die Referenz zu hören ist.
+    pushToAnalysis (buffer.getReadPointer (0), buffer.getReadPointer (nch > 1 ? 1 : 0), n);
+
+    processReference (buffer);
+}
+
+void AbbassyProcessor::processReference (juce::AudioBuffer<float>& buffer)
+{
+    const int n = buffer.getNumSamples();
+
+    if (refVersion.load() != audioRefVersion)
+    {
+        const juce::SpinLock::ScopedTryLockType tl (refLock);
+        if (tl.isLocked())
+        {
+            if (audioRef != nullptr && retired.size() < retired.capacity())
+                retired.push_back (std::move (audioRef));
+            audioRef = pendingRef;
+            audioRefVersion = refVersion.load();
+            refPos = 0.0;
+        }
+    }
+
+    if (audioRef == nullptr)
+    {
+        abMix.setCurrentAndTargetValue (0.0f);
+        return;
+    }
+
+    const double sr = audioRef->sampleRate;
+    const int len = audioRef->audio.getNumSamples();
+
+    const double seek = seekRequestSec.exchange (-1.0);
+    if (seek >= 0.0)
+        refPos = juce::jlimit (0.0, (double) (len - 1), seek * sr);
+
+    abMix.setTargetValue (abIsB.load() ? 1.0f : 0.0f);
+    refGain.setTargetValue (juce::Decibels::decibelsToGain (matchGainDb.load() + refTrimDb.load()));
+
+    bool playing = refPlaying.load();
+    if (! playing && ! abMix.isSmoothing() && abMix.getTargetValue() == 0.0f)
+    {
+        refPosSec = refPos / sr;
+        return;
+    }
+
+    const double ratio = sr / hostRate;
+    const float* rl = audioRef->audio.getReadPointer (0);
+    const float* rr = audioRef->audio.getReadPointer (1);
+    float* outL = buffer.getWritePointer (0);
+    float* outR = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
+
+    const double loopA = loopStartSec.load() * sr, loopB = loopEndSec.load() * sr;
+    const bool loopValid = refLoop.load() && (loopB - loopA) > 0.1 * sr;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float m = abMix.getNextValue();
+        const float g = refGain.getNextValue();
+        float sl = 0.0f, sr_ = 0.0f;
+
+        if (playing)
+        {
+            sl = hermite (rl, len, refPos);
+            sr_ = hermite (rr, len, refPos);
+            refPos += ratio;
+            if (loopValid && refPos >= loopB)
+            {
+                while (refPos >= loopB)
+                    refPos -= (loopB - loopA);
+            }
+            else if (refPos >= (double) (len - 1))
+            {
+                playing = false;
+                refPlaying = false;
+                refPos = 0.0;
+            }
+        }
+
+        if (m > 0.0f)
+        {
+            outL[i] = outL[i] * (1.0f - m) + sl * g * m;
+            if (outR != nullptr)
+                outR[i] = outR[i] * (1.0f - m) + sr_ * g * m;
+        }
+    }
+    refPosSec = refPos / sr;
+}
+
+//==============================================================================
+afg::Snapshot AbbassyProcessor::getSnapshot() const
+{
+    const juce::SpinLock::ScopedLockType sl (snapLock);
+    return published;
+}
+
+afg::Target AbbassyProcessor::currentTarget() const
+{
+    const int pi = profiles.indexOfName (selectedProfile);
+    if (pi < 0)
+        return {};
+    const auto& p = profiles.get (pi);
+    if (selectedTargetSong >= 0 && selectedTargetSong < (int) p.songs.size())
+        return afg::Target::fromSong (p.songs[(size_t) selectedTargetSong], p.userTolBoost);
+    return afg::Target::fromProfile (p);
+}
+
+juce::String AbbassyProcessor::takeLoadError()
+{
+    const juce::ScopedLock sl (errorLock);
+    auto e = loadError;
+    loadError.clear();
+    return e;
+}
+
+void AbbassyProcessor::clearRetired()
+{
+    const juce::SpinLock::ScopedLockType sl (refLock);
+    retired.clear();
+}
+
+void AbbassyProcessor::setReference (std::shared_ptr<RefData> ref)
+{
+    const auto old = currentRef;
+    {
+        const juce::SpinLock::ScopedLockType sl (refLock);
+        pendingRef = ref;
+        ++refVersion;
+    }
+    currentRef = ref;
+    refLufs = ref != nullptr ? ref->snap.lufs : -70.0f;
+    refPosSec = 0.0;
+    refPlaying = false;
+
+    if (ref != nullptr)
+    {
+        const bool restoring = pendingStateRefFile != juce::File() && pendingStateRefFile.getFullPathName() == ref->path;
+        if (! restoring && (old == nullptr || old->path != ref->path))
+        {
+            markers.fill (-1.0);
+            loopStartSec = 0.0;
+            loopEndSec = ref->lengthSeconds();
+        }
+        if (restoring)
+            pendingStateRefFile = juce::File();
+        if (loopEndSec.load() <= 0.0)
+            loopEndSec = ref->lengthSeconds();
+    }
+}
+
+void AbbassyProcessor::loadReferenceAsync (const juce::File& file)
+{
+    if (loadingRef.exchange (true))
+    {
+        const juce::ScopedLock sl (errorLock);
+        loadError = "Es wird gerade noch eine Datei geladen. Bitte kurz warten.";
+        return;
+    }
+    loadProgressValue = 0.0f;
+
+    pool.addJob ([this, file, aliveCopy = alive]
+    {
+        juce::String err;
+        auto ref = ReferenceLoader::load (file, formatManager, cancelJobs,
+                                          [this] (float p) { loadProgressValue = p; }, &err);
+        juce::MessageManager::callAsync ([this, ref, err, aliveCopy]
+        {
+            if (! aliveCopy->load())
+                return;
+            loadingRef = false;
+            if (ref != nullptr)
+                setReference (ref);
+            else if (err.isNotEmpty())
+            {
+                const juce::ScopedLock sl (errorLock);
+                loadError = err;
+            }
+        });
+    });
+}
+
+//==============================================================================
+juce::AudioProcessorEditor* AbbassyProcessor::createEditor()
+{
+    return new AbbassyEditor (*this);
+}
+
+void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    juce::XmlElement xml ("AbbassyState");
+    xml.setAttribute ("profile", selectedProfile);
+    xml.setAttribute ("targetSong", selectedTargetSong);
+    xml.setAttribute ("tab", activeTab);
+    xml.setAttribute ("autoReset", autoReset.load());
+    xml.setAttribute ("match", matchLoudness.load());
+    xml.setAttribute ("trim", (double) refTrimDb.load());
+    xml.setAttribute ("loop", refLoop.load());
+    xml.setAttribute ("loopStart", loopStartSec.load());
+    xml.setAttribute ("loopEnd", loopEndSec.load());
+    for (size_t i = 0; i < markers.size(); ++i)
+        xml.setAttribute ("marker" + juce::String ((int) i), markers[i]);
+    if (currentRef != nullptr)
+        xml.setAttribute ("refPath", currentRef->path);
+    copyXmlToBinary (xml, destData);
+}
+
+void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    const auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName ("AbbassyState"))
+        return;
+
+    const auto profile = xml->getStringAttribute ("profile");
+    if (profiles.indexOfName (profile) >= 0)
+        selectedProfile = profile;
+    selectedTargetSong = xml->getIntAttribute ("targetSong", -1);
+    activeTab = xml->getIntAttribute ("tab", 0);
+    autoReset = xml->getBoolAttribute ("autoReset", true);
+    matchLoudness = xml->getBoolAttribute ("match", true);
+    refTrimDb = (float) xml->getDoubleAttribute ("trim", 0.0);
+    refLoop = xml->getBoolAttribute ("loop", false);
+    loopStartSec = xml->getDoubleAttribute ("loopStart", 0.0);
+    loopEndSec = xml->getDoubleAttribute ("loopEnd", 0.0);
+    for (size_t i = 0; i < markers.size(); ++i)
+        markers[i] = xml->getDoubleAttribute ("marker" + juce::String ((int) i), -1.0);
+
+    const juce::File refFile (xml->getStringAttribute ("refPath"));
+    if (refFile.existsAsFile())
+    {
+        pendingStateRefFile = refFile;
+        loadReferenceAsync (refFile);
+    }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new AbbassyProcessor();
+}

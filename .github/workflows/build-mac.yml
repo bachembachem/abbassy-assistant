@@ -1,0 +1,44 @@
+name: Mac-Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v4
+
+      - name: Konfigurieren (Apple Silicon + Intel)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Bauen
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Automatische Tests des Analyse-Kerns
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verpacken
+        run: |
+          set -e
+          OUT="dist/Abbassy-Assistant-Mac"
+          ART="build/AbbassyAssistant_artefacts/Release"
+          mkdir -p "$OUT"
+          cp -R "$ART/VST3/Abbassy Assistant.vst3" "$OUT/"
+          cp -R "$ART/AU/Abbassy Assistant.component" "$OUT/"
+          cp -R "$ART/Standalone/Abbassy Assistant.app" "$OUT/"
+          # Ohne Apple-Entwicklerzertifikat: einfache Selbst-Signatur, damit Apple Silicon den Code startet
+          for b in "$OUT"/*.vst3 "$OUT"/*.component "$OUT"/*.app; do codesign --force --deep --sign - "$b"; done
+          cp installer/Installieren.command "$OUT/"
+          cp installer/ANLEITUNG.txt "$OUT/"
+          chmod +x "$OUT/Installieren.command"
+          (cd dist && ditto -c -k --keepParent Abbassy-Assistant-Mac Abbassy-Assistant-Mac.zip)
+
+      - name: Zum Herunterladen bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Abbassy-Assistant-Mac
+          path: dist/Abbassy-Assistant-Mac.zip
