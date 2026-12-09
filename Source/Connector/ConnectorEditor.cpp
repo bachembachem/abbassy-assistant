@@ -93,7 +93,10 @@ void ConnectorEditor::paint (juce::Graphics& g)
     }
     g.setColour (text);
     g.setFont (font (16.0f, true));
-    g.drawText ("ABBASSY CONNECTOR", 68, 14, 220, 26, juce::Justification::centredLeft);
+    g.drawText ("ABBASSY CONNECTOR", 68, 10, 220, 26, juce::Justification::centredLeft);
+    g.setColour (dim);
+    g.setFont (font (11.0f));
+    g.drawText ("Version " ABBASSY_VERSION, 244, 14, 90, 16, juce::Justification::centredLeft);
 
     // Verbindungsstatus
     const bool linked = hub && assistant;

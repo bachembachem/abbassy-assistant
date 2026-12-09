@@ -3,7 +3,11 @@ name: Mac-Build
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -37,10 +41,20 @@ jobs:
           cp installer/Installieren.command "$OUT/"
           cp installer/ANLEITUNG.txt "$OUT/"
           chmod +x "$OUT/Installieren.command"
-          (cd dist && ditto -c -k --keepParent Abbassy-Mac Abbassy-Mac.zip)
+          VERSION=$(grep -m1 'project(AbbassyAssistant VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          (cd dist && ditto -c -k --keepParent Abbassy-Mac "Abbassy-Mac-v$VERSION.zip")
 
       - name: Zum Herunterladen bereitstellen
         uses: actions/upload-artifact@v4
         with:
-          name: Abbassy-Mac
-          path: dist/Abbassy-Mac.zip
+          name: Abbassy-Mac-v${{ env.VERSION }}
+          path: dist/Abbassy-Mac-v${{ env.VERSION }}.zip
+
+      - name: Release veröffentlichen (nur bei Versions-Tag, z. B. v1.3.0)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" "dist/Abbassy-Mac-v${VERSION}.zip" \
+            --title "Abbassy ${{ github.ref_name }}" --notes-file CHANGELOG.md

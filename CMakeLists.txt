@@ -6,7 +6,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build architectures" FORCE)
 endif()
 
-project(AbbassyAssistant VERSION 0.1.0 LANGUAGES C CXX)
+project(AbbassyAssistant VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,6 +44,7 @@ if(APPLE)
 endif()
 
 juce_add_plugin(AbbassyAssistant
+    VERSION ${PROJECT_VERSION}
     COMPANY_NAME "Abbassy"
     PRODUCT_NAME "Abbassy Assistant"
     PLUGIN_MANUFACTURER_CODE Abbs
@@ -59,6 +60,7 @@ juce_add_plugin(AbbassyAssistant
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 juce_add_plugin(AbbassyConnector
+    VERSION ${PROJECT_VERSION}
     COMPANY_NAME "Abbassy"
     PRODUCT_NAME "Abbassy Connector"
     PLUGIN_MANUFACTURER_CODE Abbs
@@ -83,6 +85,7 @@ target_sources(AbbassyAssistant PRIVATE
     Source/ReferenceLoader.cpp)
 
 target_compile_definitions(AbbassyAssistant PUBLIC
+    ABBASSY_VERSION="${PROJECT_VERSION}"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
@@ -102,6 +105,7 @@ target_sources(AbbassyConnector PRIVATE
     Source/Connector/ConnectorEditor.cpp)
 
 target_compile_definitions(AbbassyConnector PUBLIC
+    ABBASSY_VERSION="${PROJECT_VERSION}"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)

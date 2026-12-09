@@ -1184,7 +1184,10 @@ void AbbassyEditor::paint (juce::Graphics& g)
     }
     g.setColour (text);
     g.setFont (font (16.0f, true));
-    g.drawText ("ABBASSY ASSISTANT", 68, 16, 220, 32, juce::Justification::centredLeft);
+    g.drawText ("ABBASSY ASSISTANT", 68, 12, 220, 28, juce::Justification::centredLeft);
+    g.setColour (dim);
+    g.setFont (font (11.0f));
+    g.drawText ("Version " ABBASSY_VERSION, 68, 38, 160, 16, juce::Justification::centredLeft);
 
     g.setColour (dim);
     g.setFont (font (11.0f));
