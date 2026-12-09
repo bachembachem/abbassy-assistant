@@ -17,6 +17,16 @@ und sagt dir konkret, was du ändern sollst.
 - **A/B-Player**: Referenz laden, per Knopf zwischen Mix und Referenz umschalten (Lautstärke automatisch angeglichen),
   Marker setzen, Loop, Sprung zu beliebigen Stellen.
 
+## Zwei Plugins: Assistant und Connector
+
+- **Abbassy Assistant** kommt auf den **Master**. Er misst die Summe, vergleicht sie mit deinem Profil und gibt die Hinweise.
+- **Abbassy Connector** kommt auf **jede Spur oder Gruppe**. Er lässt das Audio unverändert durch, misst es und meldet
+  Rolle (Stimme, Bass, Schlagzeug, Tabla, Harmonium, ...), Name, Lautheit und Spektrum über einen gemeinsamen Speicher
+  (`Source/Core/Hub.*`) an den Assistant.
+- Der Assistant zeigt im Reiter **Kanäle** alle verbundenen Spuren. Seine Hinweise nennen den Verursacher, zum Beispiel
+  "Auf Harmonium: Bell -2,5 dB bei 250 Hz", samt Anteil an der Energie in diesem Bereich.
+- Setzt der Assistant die Messung zurück (Start von vorn, "Neu messen"), setzen sich alle Connectors mit zurück.
+
 ## Bauen (macht GitHub automatisch)
 
 Bei jedem Push baut GitHub unter *Actions > Mac-Build* die Mac-Version (Apple Silicon und Intel) und führt vorher die
@@ -35,7 +45,8 @@ ctest --test-dir build
 | Ordner | Inhalt |
 | --- | --- |
 | `Source/Core` | Analyse-Kern ohne JUCE: Messung, Profile, Empfehlungen (einzeln testbar) |
-| `Source/` | Plugin: Audio-Verarbeitung, A/B-Player, Oberfläche, Profilverwaltung |
+| `Source/Connector` | Abbassy Connector (Plugin für die Spuren) |
+| `Source/` | Abbassy Assistant: Audio-Verarbeitung, A/B-Player, Oberfläche, Profilverwaltung |
 | `Tests/` | Automatische Prüfungen des Kerns (Referenzwerte, Sinus-Tests, Profile) |
 | `installer/` | Installationsskript und Anleitung für den Mac |
 

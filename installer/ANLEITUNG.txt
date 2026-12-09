@@ -1,20 +1,35 @@
-ABBASSY ASSISTANT - Installation auf dem Mac
-=============================================
+ABBASSY - Installation auf dem Mac
+===================================
 
-Variante 1 (einfach)
-1. Doppelklick geht beim ersten Mal nicht. Mache einen Rechtsklick auf "Installieren.command"
-   und wähle "Öffnen". Bestätige die Rückfrage mit "Öffnen".
-2. Warte, bis "Fertig" erscheint.
+Im Paket sind zwei Plugins:
+  Abbassy Assistant   kommt NUR auf den Master. Er vergleicht deinen Mix mit deinen Referenzsongs
+                      und sagt dir, was du tun sollst.
+  Abbassy Connector   kommt auf JEDE Spur oder Gruppe. Er verändert nichts am Klang, misst nur und
+                      meldet dem Assistant, welcher Kanal wie klingt. So nennt dir der Assistant
+                      den Kanal, den du ändern sollst (zum Beispiel "Auf Harmonium: Bell -2 dB bei 250 Hz").
+
+Installation
+1. Rechtsklick auf "Installieren.command", dann "Öffnen". Die Rückfrage mit "Öffnen" bestätigen.
+2. Warten, bis "Fertig" erscheint.
 3. FL Studio starten: Options > Manage plugins > "Find installed plugins" (Start scan).
-4. Im Mixer auf einen Effekt-Slot klicken und "Abbassy Assistant" wählen. Am besten auf den Master.
 
-Variante 2 (von Hand)
-1. "Abbassy Assistant.vst3" in diesen Ordner kopieren:
+Benutzung in FL Studio
+1. Master: im Mixer auf einen Effekt-Slot des Master-Kanals klicken und "Abbassy Assistant" wählen.
+2. Spuren: auf jeden Mixer-Kanal, den du kontrollieren willst, "Abbassy Connector" setzen.
+   Beim Connector die Rolle wählen (Stimme, Bass, Schlagzeug, Tabla, Harmonium, ...) und optional einen Namen.
+   "Einzelne Spur" für normale Kanäle, "Gruppe" für Kanäle, in die du mehrere Spuren geleitet hast.
+3. Song von vorn abspielen. Im Assistant zeigt der Reiter "Kanäle" alle verbundenen Spuren,
+   und die Hinweise rechts nennen den Kanal, den du ändern sollst.
+Tipp: Der Connector zeigt oben an, ob er den Assistant gefunden hat ("Verbunden mit Abbassy Assistant").
+
+Von Hand installieren (falls das Skript nicht läuft)
+1. Die .vst3-Dateien in diesen Ordner kopieren:
    ~/Library/Audio/Plug-Ins/VST3
    (Im Finder: Menü "Gehe zu" > "Gehe zum Ordner" und den Pfad einfügen.)
-2. Im Programm "Terminal" diesen Befehl ausführen, damit macOS das Plugin nicht blockiert:
+2. Im Programm "Terminal" diese Befehle ausführen, damit macOS die Plugins nicht blockiert:
    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Abbassy Assistant.vst3"
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Abbassy Connector.vst3"
 3. In FL Studio die Plugins neu scannen.
 
 Ohne FL Studio testen: "Abbassy Assistant.app" ist die eigenständige Version.
-(Rechtsklick > Öffnen. Dort wird nur das Mikrofon-/Audio-Eingangssignal analysiert.)
+(Rechtsklick > Öffnen. Dort wird nur das Audio-Eingangssignal analysiert.)

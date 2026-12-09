@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "Roles.h"
+
 namespace afg
 {
 std::string fmt (float value, int decimals)
@@ -173,18 +175,21 @@ Report analyse (const Snapshot& mine, const Target& target, const std::string& t
 
         if (positive && e <= 2 && centre < 45.0f)
         {
+            a.shape = "Hochpass"; a.freqHz = roundTo (hzHi, 5.0f); a.mixGainDb = gain; a.meanDiffDb = meanDiffRun;
             a.action = "Hochpass bei " + fmtFreq (roundTo (hzHi, 5.0f));
             a.why = "Unter " + fmtFreq (hzHi) + " liegt in deinem Mix " + fmt (peak, 1) + " dB mehr Energie als im Zielprofil. "
                   + "Das nimmt Headroom und bringt dem Limiter nichts.";
         }
         else if (b == 0 && count >= 4)
         {
+            a.shape = "Low-Shelf"; a.freqHz = hzHi; a.mixGainDb = gain; a.meanDiffDb = meanDiffRun;
             a.action = "Low-Shelf " + fmtSigned (gain) + " dB bei " + fmtFreq (hzHi);
             a.why = "Im Bereich " + range + " liegt dein Mix im Schnitt " + fmtSigned (meanDiffRun) + " dB gegenüber dem Ziel (Toleranz ±"
                   + fmt (target.tol[(size_t) b], 1) + " dB). " + regionHint (centre, positive);
         }
         else if (e == kNumBands - 1 && count >= 3)
         {
+            a.shape = "High-Shelf"; a.freqHz = hzLo; a.mixGainDb = gain; a.meanDiffDb = meanDiffRun;
             a.action = "High-Shelf " + fmtSigned (gain) + " dB ab " + fmtFreq (hzLo);
             a.why = "Im Bereich " + range + " liegt dein Mix im Schnitt " + fmtSigned (meanDiffRun) + " dB gegenüber dem Ziel (Toleranz ±"
                   + fmt (target.tol[(size_t) b], 1) + " dB). " + regionHint (centre, positive);
@@ -192,6 +197,7 @@ Report analyse (const Snapshot& mine, const Target& target, const std::string& t
         else
         {
             const float bwOct = std::max (0.67f, count / 3.0f);
+            a.shape = "Bell"; a.freqHz = centre; a.q = qForOctaves (bwOct); a.mixGainDb = gain; a.meanDiffDb = meanDiffRun;
             a.action = "Bell " + fmtSigned (gain) + " dB bei " + fmtFreq (centre) + ", Q " + fmt (qForOctaves (bwOct), 1);
             a.why = "Im Bereich " + range + " liegt dein Mix im Schnitt " + fmtSigned (meanDiffRun) + " dB gegenüber dem Ziel (Toleranz ±"
                   + fmt (target.tol[(size_t) b], 1) + " dB). " + regionHint (centre, positive);
@@ -302,5 +308,149 @@ Report analyse (const Snapshot& mine, const Target& target, const std::string& t
     std::stable_sort (rep.advice.begin(), rep.advice.end(),
                       [] (const Advice& x, const Advice& y) { return x.severity > y.severity; });
     return rep;
+}
+
+namespace
+{
+double bandPower (const BandArray& db, int lo, int hi)
+{
+    double p = 0.0;
+    for (int k = lo; k <= hi; ++k)
+        p += std::pow (10.0, db[(size_t) k] / 10.0);
+    return p;
+}
+
+std::string channelName (const ChannelInfo& c)
+{
+    std::string label (c.label);
+    const std::string role = roleName (c.role);
+    return label.empty() ? role : role + " \"" + label + "\"";
+}
+
+std::string pct (double share) { return fmt ((float) (share * 100.0), 0) + " %"; }
+} // namespace
+
+void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<ChannelInfo>& all)
+{
+    std::vector<const ChannelInfo*> ch;
+    for (auto& c : all)
+        if (c.valid && c.durationSec >= 3.0f)
+            ch.push_back (&c);
+    if (ch.empty() || ! mine.valid)
+        return;
+
+    for (auto& a : rep.advice)
+    {
+        if (a.isGood)
+            continue;
+
+        // ---- EQ-Hinweise ---------------------------------------------------------------
+        if (a.tool == "EQ" && a.bandLo >= 0 && ! a.shape.empty())
+        {
+            const int lo = a.shape == "Hochpass" ? 0 : a.bandLo, hi = a.bandHi;
+            const double total = bandPower (mine.bandDb, lo, hi);
+            if (total <= 0.0)
+                continue;
+
+            struct Cand { const ChannelInfo* c; double share; };
+            std::vector<Cand> cands;
+            double covered = 0.0;
+            for (auto* c : ch)
+            {
+                const double s = bandPower (c->bandDb, lo, hi) / total;
+                cands.push_back ({ c, s });
+                if (c->level == 0)
+                    covered += s;
+            }
+            std::sort (cands.begin(), cands.end(), [] (const Cand& x, const Cand& y) { return x.share > y.share; });
+
+            // Einzelspuren bevorzugen; eine Gruppe nur, wenn keine Spur nennenswert beiträgt
+            const Cand* top = nullptr;
+            for (auto& c : cands)
+                if (c.c->level == 0 && c.share >= 0.15) { top = &c; break; }
+            if (top == nullptr)
+                top = &cands.front();
+            if (top->share < 0.05)
+                continue;
+
+            const std::string name = channelName (*top->c);
+            const std::string old = a.action;
+            std::string newAction;
+
+            if (a.shape == "Hochpass")
+            {
+                newAction = "Auf " + name + ": " + old;
+            }
+            else
+            {
+                // Wie viel muss der Kanal ändern, damit die Summe im Bereich um mixGainDb ändert?
+                const double want = std::pow (10.0, a.mixGainDb / 10.0);
+                double g = 1.0 + total * (want - 1.0) / (top->share * total);
+                g = std::max (g, 0.15);
+                float gc = (float) (10.0 * std::log10 (g));
+                gc = std::clamp (roundTo (gc, 0.5f), -9.0f, 6.0f);
+                if (std::fabs (gc) < 0.5f)
+                    gc = a.mixGainDb < 0 ? -0.5f : 0.5f;
+                const std::string gs = (gc > 0.0f ? "+" : "") + fmt (gc, 1);
+                if (a.shape == "Bell")
+                    newAction = "Auf " + name + ": Bell " + gs + " dB bei " + fmtFreq (a.freqHz) + ", Q " + fmt (a.q, 1);
+                else if (a.shape == "Low-Shelf")
+                    newAction = "Auf " + name + ": Low-Shelf " + gs + " dB bei " + fmtFreq (a.freqHz);
+                else
+                    newAction = "Auf " + name + ": High-Shelf " + gs + " dB ab " + fmtFreq (a.freqHz);
+            }
+
+            std::string why = name + " macht in diesem Bereich etwa " + pct (top->share) + " der Energie deines Mixes aus. ";
+            // zweiter Beteiligter
+            for (auto& c : cands)
+                if (c.c != top->c && c.c->level == top->c->level && c.share >= std::max (0.2, 0.6 * top->share))
+                {
+                    why += "Auch beteiligt: " + channelName (*c.c) + " (" + pct (c.share) + "). ";
+                    break;
+                }
+            if (top->c->level == 1)
+                why += "Das ist eine Gruppe. Setze einen Connector auf die einzelnen Spuren, dann sehe ich, welche genau stört. ";
+            if (covered < 0.4)
+                why += "Die erfassten Spuren erklären nur " + pct (covered) + " dieses Bereichs. Setze Connectors auf weitere Spuren, damit die Zuordnung sicherer wird. ";
+            why += a.why;
+
+            a.track = name;
+            a.action = newAction;
+            a.why = why;
+            continue;
+        }
+
+        // ---- Tiefbass nicht in Mono ----------------------------------------------------------
+        if (a.id == "stereo:low")
+        {
+            const double total = std::max (1e-30, bandPower (mine.bandDb, 0, kLowBandsEnd));
+            const ChannelInfo* best = nullptr;
+            double bestScore = 0.0;
+            for (auto* c : ch)
+            {
+                const double score = bandPower (c->bandDb, 0, kLowBandsEnd) / total * c->lowWidthPct;
+                if (c->lowWidthPct >= 15.0f && score > bestScore) { bestScore = score; best = c; }
+            }
+            if (best != nullptr)
+            {
+                a.track = channelName (*best);
+                a.action = "Auf " + a.track + ": Bass unter 120 Hz in Mono";
+                a.why = a.track + " ist unter 110 Hz " + fmt (best->lowWidthPct, 0) + " % breit und trägt viel Tiefbass. " + a.why;
+            }
+            continue;
+        }
+
+        // ---- Spitzen ---------------------------------------------------------------------------
+        if (a.id == "master:headroom")
+        {
+            const ChannelInfo* best = nullptr;
+            for (auto* c : ch)
+                if (best == nullptr || c->truePeakDb - c->lufs > best->truePeakDb - best->lufs)
+                    best = c;
+            if (best != nullptr)
+                a.why += " Die spitzesten Signale kommen von " + channelName (*best) + " (Spitze " + fmt (best->truePeakDb, 1)
+                       + " dBTP bei " + fmt (best->lufs, 1) + " LUFS). Fange dort zuerst an.";
+        }
+    }
 }
 } // namespace afg

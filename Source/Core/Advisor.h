@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "Hub.h"
 #include "Profile.h"
 
 namespace afg
@@ -20,6 +21,11 @@ struct Advice
     float severity = 0.0f;
     bool isGood = false;  // "passt" - nur zur Bestätigung
     int bandLo = -1, bandHi = -1; // betroffene Bänder (für den Lerneffekt)
+
+    // Für die Zuordnung zu Kanälen (nur EQ-Hinweise)
+    std::string shape;            // "Bell", "Low-Shelf", "High-Shelf", "Hochpass"
+    float freqHz = 0.0f, q = 0.0f, mixGainDb = 0.0f;
+    float meanDiffDb = 0.0f;
 };
 
 struct Report
@@ -33,6 +39,10 @@ struct Report
 constexpr double kMinAnalysedSeconds = 12.0;
 
 Report analyse (const Snapshot& mine, const Target& target, const std::string& trackLabel = "Summe");
+
+// Ordnet die EQ- und Stereo-Hinweise den Kanälen zu, die sie verursachen (Daten der Abbassy Connectors).
+// Ohne Kanäle bleibt der Report unverändert.
+void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<ChannelInfo>& channels);
 
 // Hilfen für die Anzeige (Komma als Dezimaltrenner, unabhängig von der Systemsprache)
 std::string fmt (float value, int decimals = 1);

@@ -1,4 +1,5 @@
 // Automatische Prüfungen des Analyse-Kerns (laufen bei jedem Build auf GitHub).
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -112,6 +113,79 @@ int main()
 
         const auto same = afg::analyse (p.songs[1].snap, afg::Target::fromProfile (q));
         CHECK (same.score > 90.0f, "Referenz gegen eigenes Profil: hohe Ähnlichkeit");
+    }
+
+
+    // ---- Hub (gemeinsamer Speicher) und Zuordnung zu Kanälen ------------------------------
+    {
+        auto& hub = afg::Hub::get();
+        CHECK (hub.available(), "Hub verfügbar");
+        const uint64_t idA = 0x1111222233334444ull, idB = 0x5555666677778888ull;
+        const int sa = hub.claimSlot (idA), sb = hub.claimSlot (idB);
+        CHECK (sa >= 0 && sb >= 0 && sa != sb, "zwei Plätze");
+        CHECK (hub.claimSlot (idA) == sa, "gleicher Platz für gleiche ID");
+
+        afg::ChannelInfo a;
+        a.id = idA; a.role = 6; a.level = 0; a.valid = 1; a.durationSec = 30.0f; a.lufs = -20.0f;
+        std::strcpy (a.label, "Lead");
+        a.bandDb = afg::makeBandArray (-60.0f);
+        a.bandDb[10] = -40.0f;                    // Harmonium: viel bei ca. 250 Hz
+        a.heartbeatMs = afg::Hub::nowMs();
+        hub.publish (sa, a);
+
+        afg::ChannelInfo b = a;
+        b.id = idB; b.role = 2; std::strcpy (b.label, "Bass");
+        b.bandDb[10] = -52.0f;
+        b.heartbeatMs = afg::Hub::nowMs();
+        hub.publish (sb, b);
+
+        auto all = hub.readAll();
+        int found = 0;
+        for (auto& c : all) if (c.id == idA || c.id == idB) ++found;
+        CHECK (found == 2, "beide Kanäle lesbar");
+
+        // alte Meldungen verschwinden
+        afg::ChannelInfo old = b; old.heartbeatMs = afg::Hub::nowMs() - 10000;
+        hub.publish (sb, old);
+        int still = 0;
+        for (auto& c : hub.readAll()) if (c.id == idB) ++still;
+        CHECK (still == 0, "veralteter Kanal wird ignoriert");
+        hub.publish (sb, b);
+
+        const uint32_t g0 = hub.resetGeneration();
+        hub.bumpReset();
+        CHECK (hub.resetGeneration() == g0 + 1, "Reset-Zähler");
+
+        // Mix: Bereich um 250 Hz ist zu laut, Harmonium ist der Hauptverursacher
+        afg::Profile prof; prof.name = "T";
+        for (int i = 0; i < 3; ++i)
+        {
+            afg::SongEntry e; e.name = "s"; e.snap.valid = true; e.snap.durationSec = 100.0;
+            e.snap.lufs = -10.0f; e.snap.truePeakDb = -1.0f; e.snap.widthPct = 60.0f;
+            for (int k = 0; k < afg::kNumBands; ++k) e.snap.bandDb[(size_t) k] = -50.0f - 0.5f * (float) k;
+            prof.songs.push_back (e);
+        }
+        prof.recompute();
+        afg::Snapshot mine = prof.songs[0].snap;
+        mine.bandDb[9] += 6.0f; mine.bandDb[10] += 6.0f; mine.bandDb[11] += 6.0f;
+        // Kanalenergie so setzen, dass das Harmonium den Bereich dominiert
+        a.bandDb = afg::makeBandArray (-90.0f); b.bandDb = afg::makeBandArray (-90.0f);
+        for (int k = 9; k <= 11; ++k)
+        {
+            a.bandDb[(size_t) k] = mine.bandDb[(size_t) k] - 1.0f;     // ca. 80 %
+            b.bandDb[(size_t) k] = mine.bandDb[(size_t) k] - 8.0f;     // ca. 16 %
+        }
+        auto rep = afg::analyse (mine, afg::Target::fromProfile (prof));
+        afg::attributeToChannels (rep, mine, { a, b });
+        bool named = false;
+        for (auto& adv : rep.advice)
+            if (adv.tool == "EQ" && adv.track.find ("Harmonium") != std::string::npos
+                && adv.action.find ("Auf Harmonium") == 0 && adv.action.find (" -") != std::string::npos)
+                named = true;
+        CHECK (named, "EQ-Hinweis nennt das Harmonium als Verursacher");
+
+        hub.release (sa, idA);
+        hub.release (sb, idB);
     }
 
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");

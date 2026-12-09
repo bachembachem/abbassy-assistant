@@ -26,6 +26,7 @@ public:
             }
             if (owner.resetRequested.exchange (false))
                 analyzer.reset();
+            afg::Hub::get().masterBeat();     // meldet den Connectors: der Assistant ist da
 
             int ready = owner.fifo.getNumReady();
             while (ready > 0 && fs > 0.0)
@@ -75,6 +76,7 @@ AbbassyProcessor::AbbassyProcessor()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    afg::Hub::get();      // gemeinsamen Speicher jetzt öffnen, nicht erst im Audio-Thread
     formatManager.registerBasicFormats();
     fifoL.assign ((size_t) fifo.getTotalSize(), 0.0f);
     fifoR.assign ((size_t) fifo.getTotalSize(), 0.0f);
@@ -161,7 +163,10 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             {
                 const auto t = pos->getTimeInSeconds();
                 if (! t.hasValue() || *t < 0.25)
+                {
                     resetRequested = true;
+                    afg::Hub::get().bumpReset();
+                }
             }
             wasPlaying = playing;
         }

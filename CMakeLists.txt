@@ -14,6 +14,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # --- Analyse-Kern (ohne JUCE) + Tests -------------------------------------------------------
 add_library(afg_core STATIC
     Source/Core/Analyzer.cpp
+    Source/Core/Hub.cpp
     Source/Core/Profile.cpp
     Source/Core/Advisor.cpp)
 target_include_directories(afg_core PUBLIC Source/Core)
@@ -57,6 +58,21 @@ juce_add_plugin(AbbassyAssistant
     AU_MAIN_TYPE kAudioUnitType_Effect
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
+juce_add_plugin(AbbassyConnector
+    COMPANY_NAME "Abbassy"
+    PRODUCT_NAME "Abbassy Connector"
+    PLUGIN_MANUFACTURER_CODE Abbs
+    PLUGIN_CODE Conn
+    FORMATS ${AFG_FORMATS}
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    VST3_CATEGORIES Fx Analyzer
+    AU_MAIN_TYPE kAudioUnitType_Effect
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+
 juce_add_binary_data(AbbassyAssets SOURCES Assets/ma_logo.png)
 set_target_properties(AbbassyAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -81,6 +97,26 @@ target_link_libraries(AbbassyAssistant
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
 
+target_sources(AbbassyConnector PRIVATE
+    Source/Connector/ConnectorProcessor.cpp
+    Source/Connector/ConnectorEditor.cpp)
+
+target_compile_definitions(AbbassyConnector PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+
+target_include_directories(AbbassyConnector PRIVATE Source)
+
+target_link_libraries(AbbassyConnector
+    PRIVATE
+        afg_core
+        AbbassyAssets
+        juce::juce_audio_utils
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
 # --- Funktionstest des Plugins ohne DAW (optional): -DAFG_BUILD_HOST_TEST=ON ----------------------
 option(AFG_BUILD_HOST_TEST "Build headless plugin test" OFF)
 if(AFG_BUILD_HOST_TEST)
@@ -89,4 +125,10 @@ if(AFG_BUILD_HOST_TEST)
     target_include_directories(AbbassyHostTest PRIVATE Source)
     target_compile_definitions(AbbassyHostTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(AbbassyHostTest PRIVATE AbbassyAssistant afg_core juce::juce_audio_utils juce::juce_recommended_config_flags)
+
+    juce_add_console_app(AbbassyConnectorTest PRODUCT_NAME "AbbassyConnectorTest")
+    target_sources(AbbassyConnectorTest PRIVATE Tests/connector_test.cpp)
+    target_include_directories(AbbassyConnectorTest PRIVATE Source)
+    target_compile_definitions(AbbassyConnectorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(AbbassyConnectorTest PRIVATE AbbassyConnector afg_core juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()

@@ -301,6 +301,59 @@ int main (int argc, char** argv)
         check (file.getSize() > 5000, "Screenshot geschrieben: " + file.getFileName());
     }
 
+    // --- Kanäle: Daten eines Abbassy Connectors aus einem zweiten Prozess (nur mit --channels) --------------
+    if (argc > 2 && juce::String (argv[2]) == "--channels")
+    {
+        std::vector<afg::ChannelInfo> ch;
+        for (int i = 0; i < 400 && ch.empty(); ++i)
+        {
+            pump (50);
+            ch = proc.getChannels();
+        }
+        check (! ch.empty(), "Assistant sieht den Connector aus dem anderen Prozess");
+        if (! ch.empty())
+        {
+            check (ch[0].role == 6 && std::string (ch[0].label) == "Lead-Harmonium", "Rolle und Name kommen an");
+            proc.activeTab = 3;
+            proc.resetAnalysis();
+            pump (200);
+            // Dieselbe 250-Hz-Quelle wie im Connector steckt im Mix und macht ihn in diesem Bereich zu laut
+            const auto withBump = makeSong (fs, 30, 1.0f, 0.25f, 5, 0.8f);
+            feed (proc, withBump, 0, (int) (fs * 30), nullptr, 2);
+            pump (500);
+            const auto snapMix = proc.getSnapshot();
+            const auto rep = afg::analyse (snapMix, proc.currentTarget());
+            auto attributed = rep;
+            afg::attributeToChannels (attributed, snapMix, proc.getChannels());
+            bool named = false;
+            for (auto& a : attributed.advice)
+                if (a.tool == "EQ" && a.track.find ("Harmonium") != std::string::npos)
+                {
+                    named = true;
+                    std::printf ("       %s | %s\n       %s\n", a.track.c_str(), a.action.c_str(), a.why.c_str());
+                }
+            if (! named)
+                for (auto& a : attributed.advice)
+                    std::printf ("       [%s] %s | %s | share-info: %s\n", a.tool.c_str(), a.track.c_str(), a.action.c_str(), a.why.substr (0, 90).c_str());
+            check (named, "EQ-Hinweis nennt das Harmonium");
+
+            std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+            ed->setBounds (0, 0, 1120, 720);
+            for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                    if (tb->getButtonText().startsWith (juce::String::fromUTF8 ("Kan")))
+                        tb->triggerClick();
+            pump (600);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            juce::PNGImageFormat png;
+            const auto file = out.getChildFile ("ui_channels.png");
+            file.deleteFile();
+            juce::FileOutputStream os (file);
+            png.writeImageToStream (img, os);
+            check (file.getSize() > 5000, "Screenshot Kanäle-Reiter geschrieben");
+        }
+    }
+
     proc.profiles.remove (pi);   // Aufräumen
     std::printf ("\n%s (%d Fehler)\n", fails == 0 ? "ALLE FUNKTIONSTESTS BESTANDEN" : "FUNKTIONSTESTS FEHLGESCHLAGEN", fails);
     return fails == 0 ? 0 : 1;

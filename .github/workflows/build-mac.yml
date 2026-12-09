@@ -24,21 +24,23 @@ jobs:
       - name: Verpacken
         run: |
           set -e
-          OUT="dist/Abbassy-Assistant-Mac"
-          ART="build/AbbassyAssistant_artefacts/Release"
+          OUT="dist/Abbassy-Mac"
           mkdir -p "$OUT"
-          cp -R "$ART/VST3/Abbassy Assistant.vst3" "$OUT/"
-          cp -R "$ART/AU/Abbassy Assistant.component" "$OUT/"
-          cp -R "$ART/Standalone/Abbassy Assistant.app" "$OUT/"
+          for P in Assistant Connector; do
+            ART="build/Abbassy${P}_artefacts/Release"
+            cp -R "$ART/VST3/Abbassy ${P}.vst3" "$OUT/"
+            cp -R "$ART/AU/Abbassy ${P}.component" "$OUT/"
+          done
+          cp -R "build/AbbassyAssistant_artefacts/Release/Standalone/Abbassy Assistant.app" "$OUT/"
           # Ohne Apple-Entwicklerzertifikat: einfache Selbst-Signatur, damit Apple Silicon den Code startet
           for b in "$OUT"/*.vst3 "$OUT"/*.component "$OUT"/*.app; do codesign --force --deep --sign - "$b"; done
           cp installer/Installieren.command "$OUT/"
           cp installer/ANLEITUNG.txt "$OUT/"
           chmod +x "$OUT/Installieren.command"
-          (cd dist && ditto -c -k --keepParent Abbassy-Assistant-Mac Abbassy-Assistant-Mac.zip)
+          (cd dist && ditto -c -k --keepParent Abbassy-Mac Abbassy-Mac.zip)
 
       - name: Zum Herunterladen bereitstellen
         uses: actions/upload-artifact@v4
         with:
-          name: Abbassy-Assistant-Mac
-          path: dist/Abbassy-Assistant-Mac.zip
+          name: Abbassy-Mac
+          path: dist/Abbassy-Mac.zip

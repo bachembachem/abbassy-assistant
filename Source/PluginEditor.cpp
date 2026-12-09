@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#include "Roles.h"
 
 #include <cmath>
 
@@ -16,6 +17,116 @@ juce::String timeText (double seconds)
 juce::String db (float v, int decimals = 1) { return juce::String::fromUTF8 (afg::fmt (v, decimals).c_str()); }
 juce::String utf8 (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); }
 } // namespace
+
+
+//==============================================================================
+void ChannelView::paint (juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat();
+    g.setColour (field);
+    g.fillRoundedRectangle (bounds, 8.0f);
+    g.setColour (line);
+    g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, 1.0f);
+
+    auto area = getLocalBounds().reduced (14, 12);
+
+    if (channels.empty())
+    {
+        g.setColour (text);
+        g.setFont (font (15.0f, true));
+        g.drawText (hub ? juce::String::fromUTF8 ("Noch keine Kanäle verbunden") : juce::String::fromUTF8 ("Kein gemeinsamer Speicher verfügbar"),
+                    area.removeFromTop (28), juce::Justification::centredLeft);
+        g.setColour (dim);
+        g.setFont (font (13.0f));
+        g.drawFittedText (hub ? juce::String::fromUTF8 ("Setze das Plugin \"Abbassy Connector\" auf Spuren oder Gruppen in FL Studio. "
+                                                         "Gib jeder Spur eine Rolle (zum Beispiel Stimme, Bass oder Tabla) und spiele den Song ab. "
+                                                         "Dann erscheinen die Kanäle hier, und die Hinweise rechts nennen den Kanal, den du ändern sollst.")
+                          : juce::String::fromUTF8 ("Dein System erlaubt den Austausch zwischen den Plugins nicht. Die Kanal-Erkennung ist dann nicht möglich."),
+                          area, juce::Justification::topLeft, 6);
+        return;
+    }
+
+    // Kopfzeile der Tabelle
+    g.setColour (dim);
+    g.setFont (font (11.0f));
+    auto head = area.removeFromTop (20);
+    const int specW = std::max (120, area.getWidth() / 4);
+    auto hSpec = head.removeFromRight (specW);
+    g.drawText ("SPEKTRUM", hSpec.withTrimmedLeft (16), juce::Justification::centredLeft);
+    auto hLevel = head.removeFromRight (110);
+    g.drawText ("LAUTHEIT", hLevel, juce::Justification::centredRight);
+    g.drawText ("KANAL", head, juce::Justification::centredLeft);
+
+    // Lauteste zuerst
+    auto sorted = channels;
+    std::sort (sorted.begin(), sorted.end(), [] (const afg::ChannelInfo& a, const afg::ChannelInfo& b) { return a.lufs > b.lufs; });
+
+    const int rowH = 46;
+    const int maxRows = std::max (1, area.getHeight() / rowH);
+    float loudest = -70.0f;
+    for (auto& c : sorted) loudest = std::max (loudest, c.lufs);
+
+    int shown = 0;
+    for (auto& c : sorted)
+    {
+        if (shown >= maxRows)
+            break;
+        auto row = area.removeFromTop (rowH).reduced (0, 2);
+        g.setColour (juce::Colour (0xff1f2226));
+        g.fillRoundedRectangle (row.toFloat(), 6.0f);
+
+        auto inner = row.reduced (10, 4);
+        auto spec = inner.removeFromRight (specW).withTrimmedLeft (16);
+        auto lev = inner.removeFromRight (110);
+
+        g.setColour (c.level == 1 ? teal : accent);
+        g.fillEllipse ((float) inner.getX(), (float) inner.getCentreY() - 4.0f, 8.0f, 8.0f);
+        auto nameArea = inner.withTrimmedLeft (18);
+        g.setColour (text);
+        g.setFont (font (13.5f, true));
+        g.drawText (juce::String::fromUTF8 (afg::roleName (c.role)), nameArea.removeFromTop (nameArea.getHeight() / 2), juce::Justification::bottomLeft, true);
+        g.setColour (dim);
+        g.setFont (font (11.5f));
+        const juce::String label = juce::String::fromUTF8 (c.label);
+        g.drawText ((c.level == 1 ? juce::String ("Gruppe") : juce::String ("Spur")) + (label.isNotEmpty() ? juce::String::fromUTF8 ("  ·  ") + label : juce::String()),
+                    nameArea, juce::Justification::topLeft, true);
+
+        g.setColour (c.valid ? text : dim);
+        g.setFont (font (14.0f, true));
+        g.drawText (c.valid ? db (c.lufs) + " LUFS" : juce::String::fromUTF8 ("–"), lev.removeFromTop (lev.getHeight() / 2), juce::Justification::centredRight);
+        if (c.valid)
+        {
+            const float rel = juce::jlimit (0.0f, 1.0f, (c.lufs - (loudest - 24.0f)) / 24.0f);
+            auto bar = lev.reduced (0, 6).withTrimmedLeft (10);
+            g.setColour (juce::Colour (0xff2a2d33));
+            g.fillRoundedRectangle (bar.toFloat().withHeight (4.0f).withY ((float) bar.getY()), 2.0f);
+            g.setColour (c.level == 1 ? teal : accent);
+            g.fillRoundedRectangle (bar.toFloat().withHeight (4.0f).withY ((float) bar.getY()).withWidth ((float) bar.getWidth() * rel), 2.0f);
+        }
+
+        if (c.valid)
+        {
+            const float bw = (float) spec.getWidth() / afg::kNumBands;
+            float peak = -200.0f;
+            for (auto v : c.liveDb) peak = std::max (peak, v);
+            for (int b = 0; b < afg::kNumBands; ++b)
+            {
+                const float r = juce::jlimit (0.0f, 1.0f, (c.liveDb[(size_t) b] - (peak - 50.0f)) / 50.0f);
+                const float h = std::max (1.0f, r * (float) spec.getHeight());
+                g.setColour ((c.level == 1 ? teal : accent).withAlpha (0.8f));
+                g.fillRect ((float) spec.getX() + (float) b * bw + 1.0f, (float) spec.getBottom() - h, std::max (1.0f, bw - 2.0f), h);
+            }
+        }
+        ++shown;
+    }
+
+    if ((int) sorted.size() > shown)
+    {
+        g.setColour (dim);
+        g.setFont (font (12.0f));
+        g.drawText (juce::String ("+ ") + juce::String ((int) sorted.size() - shown) + juce::String::fromUTF8 (" weitere Kanäle"), area.removeFromTop (22), juce::Justification::centredLeft);
+    }
+}
 
 //==============================================================================
 void SpectrumView::paint (juce::Graphics& g)
@@ -359,8 +470,8 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     setResizeLimits (1040, 640, 1800, 1100);
 
     // --- Reiter -------------------------------------------------------------------------------
-    const char* tabNames[3] = { "Mix", "Master", "Profile" };
-    for (int i = 0; i < 3; ++i)
+    const char* tabNames[4] = { "Mix", "Master", "Profile", "Kan\u00e4le" };
+    for (int i = 0; i < 4; ++i)
     {
         auto& b = tabButtons[i];
         b.setButtonText (juce::String::fromUTF8 (tabNames[i]));
@@ -369,7 +480,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
         b.onClick = [this, i] { setTab (i); };
         addAndMakeVisible (b);
     }
-    tabButtons[juce::jlimit (0, 2, proc.activeTab)].setToggleState (true, juce::dontSendNotification);
+    tabButtons[juce::jlimit (0, 3, proc.activeTab)].setToggleState (true, juce::dontSendNotification);
 
     addAndMakeVisible (profileBox);
     addAndMakeVisible (targetBox);
@@ -387,6 +498,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
 
     // --- Mitte --------------------------------------------------------------------------------
     addAndMakeVisible (spectrum);
+    addChildComponent (channelView);
     addAndMakeVisible (resetButton);
     resetButton.onClick = [this] { proc.resetAnalysis(); dismissed.clear(); };
     addAndMakeVisible (autoResetButton);
@@ -679,7 +791,10 @@ void AbbassyEditor::setTab (int tab)
 void AbbassyEditor::updateTabVisibility()
 {
     const bool profile = proc.activeTab == ProfileTab;
-    for (auto* c : std::initializer_list<juce::Component*> { &spectrum, &resetButton, &autoResetButton, &adviceList, &addMixButton,
+    const bool channelsTab = proc.activeTab == ChannelTab;
+    spectrum.setVisible (! profile && ! channelsTab);
+    channelView.setVisible (channelsTab);
+    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &autoResetButton, &adviceList, &addMixButton,
                                                               &loadRefButton, &positionBar, &abA, &abB, &playButton, &loopButton,
                                                               &matchButton, &trimSlider })
         c->setVisible (! profile);
@@ -884,6 +999,10 @@ void AbbassyEditor::refresh()
     snap = proc.getSnapshot();
     target = proc.currentTarget();
     report = snap.valid ? afg::analyse (snap, target) : afg::Report {};
+    channels = proc.getChannels();
+    if (snap.valid)
+        afg::attributeToChannels (report, snap, channels);
+    channelView.setData (channels, snap, afg::Hub::get().available());
 
     if (snap.durationSec + 1.0 < lastDuration)
         dismissed.clear();
@@ -1035,7 +1154,9 @@ void AbbassyEditor::paint (juce::Graphics& g)
         drawPanelTitle (g, leftArea.reduced (14, 0).removeFromTop (34), juce::String::fromUTF8 ("REFERENZ-PLAYER (A/B)"));
         drawPanelTitle (g, rightArea.reduced (14, 0).removeFromTop (34),
                         proc.activeTab == MasterTab ? juce::String::fromUTF8 ("MASTERING: NÄCHSTE SCHRITTE") : juce::String::fromUTF8 ("MIX: NÄCHSTE SCHRITTE"));
-        drawPanelTitle (g, centerArea.reduced (14, 0).removeFromTop (34), juce::String::fromUTF8 ("FREQUENZBILD"));
+        const bool channelsTab = proc.activeTab == ChannelTab;
+        drawPanelTitle (g, centerArea.reduced (14, 0).removeFromTop (34),
+                        channelsTab ? juce::String::fromUTF8 ("KANÄLE (ABBASSY CONNECTOR)") : juce::String::fromUTF8 ("FREQUENZBILD"));
 
         // Referenzinfo
         auto ref = proc.getReference();
@@ -1058,32 +1179,35 @@ void AbbassyEditor::paint (juce::Graphics& g)
         g.setFont (font (11.5f));
         g.drawText ("Trim Referenz", matchButton.getX(), trimSlider.getY() - 18, 200, 16, juce::Justification::centredLeft);
 
-        // Kennzahlen
-        const auto tileArea = juce::Rectangle<int> (centerArea.getX() + 14, centerArea.getBottom() - 156, centerArea.getWidth() - 28, 146);
-        const int gap = 10, tw = (tileArea.getWidth() - gap) / 2, th = (tileArea.getHeight() - gap) / 2;
-        const bool ok = snap.valid && snap.durationSec >= 3.0;
-        const bool t = target.valid;
-        auto tile = [&] (int i) { return juce::Rectangle<int> (tileArea.getX() + (i % 2) * (tw + gap), tileArea.getY() + (i / 2) * (th + gap), tw, th); };
+        if (! channelsTab)
+        {
+            // Kennzahlen
+            const auto tileArea = juce::Rectangle<int> (centerArea.getX() + 14, centerArea.getBottom() - 156, centerArea.getWidth() - 28, 146);
+            const int gap = 10, tw = (tileArea.getWidth() - gap) / 2, th = (tileArea.getHeight() - gap) / 2;
+            const bool ok = snap.valid && snap.durationSec >= 3.0;
+            const bool t = target.valid;
+            auto tile = [&] (int i) { return juce::Rectangle<int> (tileArea.getX() + (i % 2) * (tw + gap), tileArea.getY() + (i / 2) * (th + gap), tw, th); };
 
-        drawTile (g, tile (0), "LAUTHEIT (INTEGRIERT)", ok ? db (snap.lufs) + " LUFS" : juce::String::fromUTF8 ("–"),
-                  t ? "Ziel " + db (target.lufs) + juce::String::fromUTF8 (" LUFS  ·  Kurzzeit ") + db (snap.shortTermLufs) : "Kurzzeit " + db (snap.shortTermLufs),
-                  ok && t ? toleranceColour (snap.lufs - target.lufs, 1.0f, 3.0f) : dim);
-        drawTile (g, tile (1), "DYNAMIK (PLR)", ok ? db (snap.plr()) + " dB" : juce::String::fromUTF8 ("–"),
-                  t ? "Ziel " + db (target.plr) + juce::String::fromUTF8 (" dB  ·  LRA ") + db (snap.lra) + " LU" : "LRA " + db (snap.lra) + " LU",
-                  ok && t ? toleranceColour (snap.plr() - target.plr, 1.5f, 4.0f) : dim);
-        drawTile (g, tile (2), "STEREOBREITE", ok ? juce::String ((int) std::lround (snap.widthPct)) + " %" : juce::String::fromUTF8 ("–"),
-                  t ? "Ziel " + juce::String ((int) std::lround (target.widthPct)) + juce::String::fromUTF8 (" %  ·  Tiefbass ") + juce::String ((int) std::lround (snap.lowWidthPct)) + " %"
-                    : "Tiefbass " + juce::String ((int) std::lround (snap.lowWidthPct)) + " %",
-                  ok && t ? toleranceColour (snap.widthPct - target.widthPct, 12.0f, 25.0f) : dim);
-        drawTile (g, tile (3), "SPITZENPEGEL (TRUE PEAK)", ok ? db (snap.truePeakDb) + " dBTP" : juce::String::fromUTF8 ("–"),
-                  juce::String::fromUTF8 ("Empfohlen höchstens −1,0 dBTP"),
-                  ok ? (snap.truePeakDb <= -1.0f ? good : snap.truePeakDb <= 0.0f ? accent : bad) : dim);
+            drawTile (g, tile (0), "LAUTHEIT (INTEGRIERT)", ok ? db (snap.lufs) + " LUFS" : juce::String::fromUTF8 ("–"),
+                      t ? "Ziel " + db (target.lufs) + juce::String::fromUTF8 (" LUFS  ·  Kurzzeit ") + db (snap.shortTermLufs) : "Kurzzeit " + db (snap.shortTermLufs),
+                      ok && t ? toleranceColour (snap.lufs - target.lufs, 1.0f, 3.0f) : dim);
+            drawTile (g, tile (1), "DYNAMIK (PLR)", ok ? db (snap.plr()) + " dB" : juce::String::fromUTF8 ("–"),
+                      t ? "Ziel " + db (target.plr) + juce::String::fromUTF8 (" dB  ·  LRA ") + db (snap.lra) + " LU" : "LRA " + db (snap.lra) + " LU",
+                      ok && t ? toleranceColour (snap.plr() - target.plr, 1.5f, 4.0f) : dim);
+            drawTile (g, tile (2), "STEREOBREITE", ok ? juce::String ((int) std::lround (snap.widthPct)) + " %" : juce::String::fromUTF8 ("–"),
+                      t ? "Ziel " + juce::String ((int) std::lround (target.widthPct)) + juce::String::fromUTF8 (" %  ·  Tiefbass ") + juce::String ((int) std::lround (snap.lowWidthPct)) + " %"
+                        : "Tiefbass " + juce::String ((int) std::lround (snap.lowWidthPct)) + " %",
+                      ok && t ? toleranceColour (snap.widthPct - target.widthPct, 12.0f, 25.0f) : dim);
+            drawTile (g, tile (3), "SPITZENPEGEL (TRUE PEAK)", ok ? db (snap.truePeakDb) + " dBTP" : juce::String::fromUTF8 ("–"),
+                      juce::String::fromUTF8 ("Empfohlen höchstens −1,0 dBTP"),
+                      ok ? (snap.truePeakDb <= -1.0f ? good : snap.truePeakDb <= 0.0f ? accent : bad) : dim);
 
-        g.setColour (dim);
-        g.setFont (font (11.5f));
-        g.drawText (ok ? juce::String::fromUTF8 ("Gemessen: ") + juce::String ((int) snap.durationSec) + " s"
-                       : juce::String::fromUTF8 ("Noch keine Messung"),
-                    resetButton.getX() - 210, resetButton.getY(), 200, resetButton.getHeight(), juce::Justification::centredRight);
+            g.setColour (dim);
+            g.setFont (font (11.5f));
+            g.drawText (ok ? juce::String::fromUTF8 ("Gemessen: ") + juce::String ((int) snap.durationSec) + " s"
+                           : juce::String::fromUTF8 ("Noch keine Messung"),
+                        resetButton.getX() - 210, resetButton.getY(), 200, resetButton.getHeight(), juce::Justification::centredRight);
+        }
     }
     else
     {
@@ -1171,15 +1295,15 @@ void AbbassyEditor::resized()
     // Kopfzeile
     {
         int x = 250;
-        const int widths[3] = { 70, 80, 92 };
-        for (int i = 0; i < 3; ++i)
+        const int widths[4] = { 60, 72, 74, 72 };
+        for (int i = 0; i < 4; ++i)
         {
             tabButtons[i].setBounds (x, 16, widths[i], 32);
             x += widths[i] + 6;
         }
         const int right = getWidth() - 170;
-        targetBox.setBounds (right - 190, 26, 190, 28);
-        profileBox.setBounds (right - 190 - 12 - 150, 26, 150, 28);
+        targetBox.setBounds (right - 160, 26, 160, 28);
+        profileBox.setBounds (right - 160 - 12 - 130, 26, 130, 28);
     }
 
     // Referenz-Player links
@@ -1219,6 +1343,7 @@ void AbbassyEditor::resized()
         auto top = c.removeFromTop (34);
         resetButton.setBounds (top.removeFromRight (110).reduced (0, 4));
         top.removeFromRight (8);
+        channelView.setBounds (c);
         c.removeFromBottom (162);
         spectrum.setBounds (c);
     }

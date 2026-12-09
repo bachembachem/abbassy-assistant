@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Advisor.h"
+#include "Hub.h"
 #include "ProfileStore.h"
 #include "ReferenceLoader.h"
 
@@ -43,7 +44,8 @@ public:
     //==============================================================================
     // Messung des eigenen Mixes
     afg::Snapshot getSnapshot() const;
-    void resetAnalysis() { resetRequested = true; }
+    void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); }   // setzt auch alle Connectors zurück
+    std::vector<afg::ChannelInfo> getChannels() const { return afg::Hub::get().readAll(); }
     std::atomic<bool> autoReset { true };       // beim Start der Wiedergabe von vorn messen
 
     // Referenz-Player (A = eigener Mix, B = Referenzsong)
