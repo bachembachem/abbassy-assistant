@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 
 #include <cmath>
 
@@ -985,14 +986,21 @@ void AbbassyEditor::paint (juce::Graphics& g)
     g.setColour (line);
     g.drawHorizontalLine (headerArea.getBottom() - 1, 0.0f, (float) getWidth());
 
-    g.setColour (accent);
-    g.fillRoundedRectangle (16.0f, 16.0f, 32.0f, 32.0f, 8.0f);
-    g.setColour (bg);
-    g.setFont (font (18.0f, true));
-    g.drawText ("A", 16, 16, 32, 32, juce::Justification::centred);
+    {
+        static const juce::Image logo = juce::ImageCache::getFromMemory (BinaryData::ma_logo_png, BinaryData::ma_logo_pngSize);
+        auto logoArea = juce::Rectangle<float> (14.0f, 10.0f, 44.0f, 44.0f);
+        juce::Path clip;
+        clip.addRoundedRectangle (logoArea, 8.0f);
+        g.saveState();
+        g.reduceClipRegion (clip);
+        g.drawImage (logo, logoArea, juce::RectanglePlacement::fillDestination);
+        g.restoreState();
+        g.setColour (line);
+        g.drawRoundedRectangle (logoArea, 8.0f, 1.0f);
+    }
     g.setColour (text);
-    g.setFont (font (18.0f, true));
-    g.drawText ("ABBASSY ASSISTANT", 58, 16, 230, 32, juce::Justification::centredLeft);
+    g.setFont (font (16.0f, true));
+    g.drawText ("ABBASSY ASSISTANT", 68, 16, 220, 32, juce::Justification::centredLeft);
 
     g.setColour (dim);
     g.setFont (font (11.0f));

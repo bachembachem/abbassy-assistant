@@ -57,6 +57,9 @@ juce_add_plugin(AbbassyAssistant
     AU_MAIN_TYPE kAudioUnitType_Effect
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
+juce_add_binary_data(AbbassyAssets SOURCES Assets/ma_logo.png)
+set_target_properties(AbbassyAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_sources(AbbassyAssistant PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
@@ -72,6 +75,7 @@ target_compile_definitions(AbbassyAssistant PUBLIC
 target_link_libraries(AbbassyAssistant
     PRIVATE
         afg_core
+        AbbassyAssets
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
