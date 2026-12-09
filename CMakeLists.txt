@@ -6,7 +6,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build architectures" FORCE)
 endif()
 
-project(AbbassyAssistant VERSION 1.3.0 LANGUAGES C CXX)
+project(AbbassyAssistant VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,9 @@ add_library(afg_core STATIC
     Source/Core/Analyzer.cpp
     Source/Core/Hub.cpp
     Source/Core/Profile.cpp
-    Source/Core/Advisor.cpp)
+    Source/Core/Advisor.cpp
+    Source/Core/RoleAdvisor.cpp
+    Source/Core/Dsp.cpp)
 target_include_directories(afg_core PUBLIC Source/Core)
 set_target_properties(afg_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

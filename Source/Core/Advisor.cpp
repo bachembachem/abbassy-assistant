@@ -117,7 +117,8 @@ Report analyse (const Snapshot& mine, const Target& target, const std::string& t
         a.tool = "Messung";
         a.action = "Noch zu wenig Audio gemessen";
         a.why = "Spiele den Song oder den lautesten Teil mindestens " + fmt ((float) kMinAnalysedSeconds, 0)
-              + " Sekunden ab. Bisher: " + fmt ((float) mine.durationSec, 0) + " s.";
+              + " Sekunden ab, damit das Ergebnis verlässlich ist. Danach messe ich laufend weiter (Durchschnitt der letzten "
+              + fmt ((float) kWindowSeconds, 0) + " Sekunden). Bisher: " + fmt ((float) mine.durationSec, 0) + " s.";
         a.severity = 100.0f;
         rep.advice.push_back (a);
         return rep;
@@ -327,7 +328,7 @@ std::string channelName (const ChannelInfo& c)
     return label.empty() ? role : role + " \"" + label + "\"";
 }
 
-std::string pct (double share) { return fmt ((float) (share * 100.0), 0) + " %"; }
+std::string pct (double share) { return fmt ((float) (std::min (1.0, share) * 100.0), 0) + " %"; }
 } // namespace
 
 void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<ChannelInfo>& all)
@@ -417,6 +418,7 @@ void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<C
             a.track = name;
             a.action = newAction;
             a.why = why;
+            a.slot = top->c->slot;
             continue;
         }
 
@@ -436,6 +438,7 @@ void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<C
                 a.track = channelName (*best);
                 a.action = "Auf " + a.track + ": Bass unter 120 Hz in Mono";
                 a.why = a.track + " ist unter 110 Hz " + fmt (best->lowWidthPct, 0) + " % breit und trägt viel Tiefbass. " + a.why;
+                a.slot = best->slot;
             }
             continue;
         }
@@ -447,6 +450,8 @@ void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<C
             for (auto* c : ch)
                 if (best == nullptr || c->truePeakDb - c->lufs > best->truePeakDb - best->lufs)
                     best = c;
+ if (best != nullptr)
+                a.slot = best->slot;
             if (best != nullptr)
                 a.why += " Die spitzesten Signale kommen von " + channelName (*best) + " (Spitze " + fmt (best->truePeakDb, 1)
                        + " dBTP bei " + fmt (best->lufs, 1) + " LUFS). Fange dort zuerst an.";

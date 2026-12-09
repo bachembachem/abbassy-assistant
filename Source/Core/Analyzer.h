@@ -14,6 +14,7 @@ constexpr int kNormLo   = 7;    // 125 Hz  (Normierungsbereich für die Spektral
 constexpr int kNormHi   = 24;   // 6,3 kHz
 constexpr int kLowBandsEnd = 6; // Bänder 0..6 = 25..100 Hz (Tiefbass)
 constexpr float kDbFloor = -110.0f;
+constexpr double kWindowSeconds = 60.0;   // gleitendes Messfenster für die Hinweise
 
 extern const float kBandCenters[kNumBands];
 
@@ -61,7 +62,10 @@ public:
     // r darf auf denselben Puffer wie l zeigen (Mono).
     void process (const float* l, const float* r, int numSamples);
 
-    Snapshot snapshot() const;
+    // Ohne Argument: ganzer Song seit dem Reset. Mit windowSec: gleitender Durchschnitt der letzten windowSec
+    // Sekunden (Stille zählt nicht mit). Spitzenwert (Sample Peak) und Korrelation bleiben Langzeitwerte.
+    Snapshot snapshot() const { return snapshot (0.0); }
+    Snapshot snapshot (double windowSec) const;
 
 private:
     struct Biquad
@@ -98,11 +102,19 @@ private:
     double frames = 0.0;
     bool recentInit = false;
 
+    // Verlauf der Frames für das gleitende Fenster (Ringpuffer, nur nicht stille Frames)
+    struct FrameRec { std::array<float, kNumBands> mid, side; };
+    static constexpr int kHistCap = 2048;
+    std::vector<FrameRec> hist;
+    int histPos = 0, histCount = 0;
+
     // Lautheit
     Biquad shelf[2], highpass[2];
     int hopLen = 4800, subCount = 0;
     double subSumL = 0.0, subSumR = 0.0;
     std::vector<double> subE, momPower, stPower;
+    std::vector<float> subPeak;     // True Peak je 100-ms-Block (linear)
+    float blkTp = 0.0f;
 
     // Pegel / Stereo
     float samplePeak = 0.0f, truePeak = 0.0f;

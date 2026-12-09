@@ -47,6 +47,7 @@ Analyzer::Analyzer() : fft (kFftLog2)
     }
 
     work.resize ((size_t) kFftSize);
+    hist.resize ((size_t) kHistCap);
     ringL.assign ((size_t) kFftSize, 0.0f);
     ringR.assign ((size_t) kFftSize, 0.0f);
 
@@ -130,6 +131,9 @@ void Analyzer::reset()
     sumPow.fill (0.0); sumMid.fill (0.0); sumSide.fill (0.0); recentPow.fill (0.0);
     frames = 0.0;
     recentInit = false;
+    histPos = 0; histCount = 0;
+    blkTp = 0.0f;
+    subPeak.clear();
 
     for (auto& f : shelf) f.clear();
     for (auto& f : highpass) f.clear();
@@ -151,8 +155,8 @@ void Analyzer::updateTruePeak (int ch, float x)
 
     const float a = std::fabs (h[(pos + 7) & 15]);
     const float b = std::fabs (h[(pos + 8) & 15]);
-    truePeak = std::max (truePeak, std::max (a, b));
-    if (std::max (a, b) < 0.4f * truePeak)
+    blkTp = std::max (blkTp, std::max (a, b));
+    if (std::max (a, b) < 0.4f * blkTp)
         return; // Zwischenwerte können hier den bisherigen Spitzenwert nicht übertreffen
 
     for (int p = 0; p < 3; ++p)
@@ -160,7 +164,7 @@ void Analyzer::updateTruePeak (int ch, float x)
         float acc = 0.0f;
         for (int j = 0; j < 16; ++j)
             acc += h[(pos + j) & 15] * tpCoef[p][j];
-        truePeak = std::max (truePeak, std::fabs (acc));
+        blkTp = std::max (blkTp, std::fabs (acc));
     }
 }
 
@@ -207,6 +211,9 @@ void Analyzer::closeSubBlock()
     subE.push_back (e);
     subCount = 0;
     subSumL = subSumR = 0.0;
+    truePeak = std::max (truePeak, blkTp);
+    subPeak.push_back (blkTp);
+    blkTp = 0.0f;
 
     const size_t n = subE.size();
     if (n >= 4)
@@ -259,6 +266,17 @@ void Analyzer::runFrame()
     if (toDb (total) < kFrameGateDb)
         return; // Stille/Fade: nicht in den Durchschnitt aufnehmen
 
+    {
+        auto& rec = hist[(size_t) histPos];
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            rec.mid[(size_t) b] = (float) pM[(size_t) b];
+            rec.side[(size_t) b] = (float) pS[(size_t) b];
+        }
+        histPos = (histPos + 1) % kHistCap;
+        histCount = std::min (histCount + 1, kHistCap);
+    }
+
     for (int b = 0; b < kNumBands; ++b)
     {
         const double p = pM[(size_t) b] + pS[(size_t) b];
@@ -275,25 +293,46 @@ void Analyzer::runFrame()
     frames += 1.0;
 }
 
-Snapshot Analyzer::snapshot() const
+Snapshot Analyzer::snapshot (double windowSec) const
 {
     Snapshot s;
-    s.durationSec = frames * kHop / fs;
-    s.valid = frames >= 4.0;
 
-    if (frames > 0.0)
+    // --- Spektrum: Langzeit oder gleitendes Fenster -----------------------------------------
+    std::array<double, kNumBands> aMid {}, aSide {};
+    double nFrames = 0.0;
+    if (windowSec <= 0.0)
+    {
+        for (int b = 0; b < kNumBands; ++b) { aMid[(size_t) b] = sumMid[(size_t) b]; aSide[(size_t) b] = sumSide[(size_t) b]; }
+        nFrames = frames;
+    }
+    else
+    {
+        const int want = std::max (1, (int) std::lround (windowSec * fs / kHop));
+        const int cnt = std::min (want, histCount);
+        for (int k = 0; k < cnt; ++k)
+        {
+            const auto& rec = hist[(size_t) ((histPos - 1 - k + 2 * kHistCap) % kHistCap)];
+            for (int b = 0; b < kNumBands; ++b) { aMid[(size_t) b] += rec.mid[(size_t) b]; aSide[(size_t) b] += rec.side[(size_t) b]; }
+        }
+        nFrames = cnt;
+    }
+
+    s.durationSec = nFrames * kHop / fs;
+    s.valid = nFrames >= 4.0;
+
+    if (nFrames > 0.0)
     {
         double mid = 0.0, side = 0.0, lowMid = 0.0, lowSide = 0.0;
         for (int b = 0; b < kNumBands; ++b)
         {
             const auto i = (size_t) b;
-            s.bandDb[i] = (float) std::max ((double) kDbFloor, toDb (sumPow[i] / frames));
+            s.bandDb[i] = (float) std::max ((double) kDbFloor, toDb ((aMid[i] + aSide[i]) / nFrames));
             s.liveBandDb[i] = (float) std::max ((double) kDbFloor, toDb (recentPow[i]));
-            const double ms = sumMid[i] + sumSide[i];
-            s.bandWidth[i] = ms > 0.0 ? (float) (sumSide[i] / ms) : 0.0f;
-            mid += sumMid[i];
-            side += sumSide[i];
-            if (b <= kLowBandsEnd) { lowMid += sumMid[i]; lowSide += sumSide[i]; }
+            const double ms = aMid[i] + aSide[i];
+            s.bandWidth[i] = ms > 0.0 ? (float) (aSide[i] / ms) : 0.0f;
+            mid += aMid[i];
+            side += aSide[i];
+            if (b <= kLowBandsEnd) { lowMid += aMid[i]; lowSide += aSide[i]; }
         }
         s.widthPct = (mid + side) > 0.0 ? (float) (200.0 * side / (mid + side)) : 0.0f;
         s.lowWidthPct = (lowMid + lowSide) > 0.0 ? (float) (200.0 * lowSide / (lowMid + lowSide)) : 0.0f;
@@ -301,9 +340,7 @@ Snapshot Analyzer::snapshot() const
 
     const double den = std::sqrt (sumLL * sumRR);
     s.correlation = den > 0.0 ? (float) (sumLR / den) : 1.0f;
-
     s.samplePeakDb = samplePeak > 0.0f ? 20.0f * std::log10 (samplePeak) : -100.0f;
-    s.truePeakDb   = truePeak > 0.0f ? 20.0f * std::log10 (truePeak) : -100.0f;
 
     // Momentary / Short-term für die Live-Anzeige
     if (! subE.empty())
@@ -319,16 +356,39 @@ Snapshot Analyzer::snapshot() const
         s.shortTermLufs = (float) lufsOf (avgLast (30));
     }
 
+    // Bereich der Blöcke: Langzeit = alle, Fenster = die letzten windowSec Sekunden
+    size_t momFrom = 0, stFrom = 0, peakFrom = 0;
+    if (windowSec > 0.0)
+    {
+        const size_t wm = (size_t) std::lround (windowSec * 10.0);
+        const size_t ws = (size_t) std::lround (windowSec);
+        momFrom = momPower.size() > wm ? momPower.size() - wm : 0;
+        stFrom = stPower.size() > ws ? stPower.size() - ws : 0;
+        peakFrom = subPeak.size() > wm ? subPeak.size() - wm : 0;
+    }
+
+    // True Peak
+    {
+        float tp = windowSec > 0.0 ? 0.0f : std::max (truePeak, blkTp);
+        if (windowSec > 0.0)
+        {
+            for (size_t i = peakFrom; i < subPeak.size(); ++i) tp = std::max (tp, subPeak[i]);
+            tp = std::max (tp, blkTp);
+        }
+        s.truePeakDb = tp > 0.0f ? 20.0f * std::log10 (tp) : -100.0f;
+    }
+
     // Integrierte Lautheit mit absolutem (-70 LUFS) und relativem (-10 LU) Gate
     {
         const double absThr = powerOfLufs (-70.0);
         double sum = 0.0; size_t cnt = 0;
-        for (double p : momPower) if (p > absThr) { sum += p; ++cnt; }
+        for (size_t i = momFrom; i < momPower.size(); ++i) if (momPower[i] > absThr) { sum += momPower[i]; ++cnt; }
         if (cnt > 0)
         {
             const double relThr = powerOfLufs (lufsOf (sum / (double) cnt) - 10.0);
             double sum2 = 0.0; size_t cnt2 = 0;
-            for (double p : momPower) if (p > absThr && p > relThr) { sum2 += p; ++cnt2; }
+            for (size_t i = momFrom; i < momPower.size(); ++i)
+                if (momPower[i] > absThr && momPower[i] > relThr) { sum2 += momPower[i]; ++cnt2; }
             if (cnt2 > 0)
                 s.lufs = (float) lufsOf (sum2 / (double) cnt2);
         }
@@ -338,12 +398,13 @@ Snapshot Analyzer::snapshot() const
     {
         const double absThr = powerOfLufs (-70.0);
         double sum = 0.0; size_t cnt = 0;
-        for (double p : stPower) if (p > absThr) { sum += p; ++cnt; }
+        for (size_t i = stFrom; i < stPower.size(); ++i) if (stPower[i] > absThr) { sum += stPower[i]; ++cnt; }
         if (cnt > 1)
         {
             const double relThr = powerOfLufs (lufsOf (sum / (double) cnt) - 20.0);
             std::vector<double> v;
-            for (double p : stPower) if (p > absThr && p > relThr) v.push_back (lufsOf (p));
+            for (size_t i = stFrom; i < stPower.size(); ++i)
+                if (stPower[i] > absThr && stPower[i] > relThr) v.push_back (lufsOf (stPower[i]));
             if (v.size() > 1)
             {
                 std::sort (v.begin(), v.end());

@@ -2,6 +2,8 @@
 
 #include "PluginEditor.h"
 
+#include <algorithm>
+
 //==============================================================================
 // Hintergrund-Thread: holt die Audiodaten aus dem FIFO und misst. Der Audio-Thread rechnet nichts.
 class AbbassyProcessor::AnalysisThread : public juce::Thread
@@ -49,10 +51,12 @@ public:
             if (fs > 0.0 && now - lastPublish > 100.0)
             {
                 lastPublish = now;
-                const auto snap = analyzer.snapshot();
+                const auto snap = analyzer.snapshot (afg::kWindowSeconds);
+                const auto snapLong = analyzer.snapshot();
                 {
                     const juce::SpinLock::ScopedLockType sl (owner.snapLock);
                     owner.published = snap;
+                    owner.publishedLong = snapLong;
                 }
 
                 // Lautstärke der Referenz an den eigenen Mix angleichen
@@ -111,7 +115,8 @@ void AbbassyProcessor::prepareToPlay (double sampleRate, int)
     abMix.setCurrentAndTargetValue (abIsB.load() ? 1.0f : 0.0f);
     refGain.reset (sampleRate, 0.05);
     refGain.setCurrentAndTargetValue (1.0f);
-    resetRequested = true;
+    // Kein Zurücksetzen hier: Messungen sollen nicht verloren gehen, wenn der Host das Plugin neu startet.
+    // (Bei geänderter Abtastrate setzt der Analyse-Thread selbst zurück.)
 }
 
 void AbbassyProcessor::pushToAnalysis (const float* l, const float* r, int n)
@@ -159,6 +164,8 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (auto pos = ph->getPosition())
         {
             const bool playing = pos->getIsPlaying();
+            if (const auto bpm = pos->getBpm())
+                hostBpm = *bpm;
             if (playing && ! wasPlaying && autoReset.load())
             {
                 const auto t = pos->getTimeInSeconds();
@@ -174,6 +181,7 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     // Gemessen wird immer der eigene Mix (Eingang), auch wenn gerade die Referenz zu hören ist.
     pushToAnalysis (buffer.getReadPointer (0), buffer.getReadPointer (nch > 1 ? 1 : 0), n);
+    liveTap.push (buffer.getReadPointer (0), buffer.getReadPointer (nch > 1 ? 1 : 0), n);
 
     processReference (buffer);
 }
@@ -266,6 +274,48 @@ afg::Snapshot AbbassyProcessor::getSnapshot() const
 {
     const juce::SpinLock::ScopedLockType sl (snapLock);
     return published;
+}
+
+afg::Snapshot AbbassyProcessor::getLongSnapshot() const
+{
+    const juce::SpinLock::ScopedLockType sl (snapLock);
+    return publishedLong;
+}
+
+std::vector<AbbassyProcessor::LogEntry> AbbassyProcessor::getLog() const
+{
+    const juce::ScopedLock sl (logLock);
+    return log;
+}
+
+void AbbassyProcessor::addLog (const LogEntry& e)
+{
+    const juce::ScopedLock sl (logLock);
+    log.erase (std::remove_if (log.begin(), log.end(), [&] (const LogEntry& x) { return x.id == e.id; }), log.end());
+    log.push_back (e);
+}
+
+bool AbbassyProcessor::removeLog (const juce::String& id, LogEntry* removed)
+{
+    const juce::ScopedLock sl (logLock);
+    for (size_t i = 0; i < log.size(); ++i)
+        if (log[i].id == id)
+        {
+            if (removed != nullptr)
+                *removed = log[i];
+            log.erase (log.begin() + (long) i);
+            return true;
+        }
+    return false;
+}
+
+bool AbbassyProcessor::isLogged (const juce::String& id) const
+{
+    const juce::ScopedLock sl (logLock);
+    for (auto& e : log)
+        if (e.id == id)
+            return true;
+    return false;
 }
 
 afg::Target AbbassyProcessor::currentTarget() const
@@ -362,6 +412,7 @@ juce::AudioProcessorEditor* AbbassyProcessor::createEditor()
 void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::XmlElement xml ("AbbassyState");
+    xml.setAttribute ("stateVersion", 2);
     xml.setAttribute ("profile", selectedProfile);
     xml.setAttribute ("targetSong", selectedTargetSong);
     xml.setAttribute ("tab", activeTab);
@@ -375,6 +426,22 @@ void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
         xml.setAttribute ("marker" + juce::String ((int) i), markers[i]);
     if (currentRef != nullptr)
         xml.setAttribute ("refPath", currentRef->path);
+    {
+        const juce::ScopedLock sl (logLock);
+        for (auto& e : log)
+        {
+            auto* x = xml.createNewChildElement ("Log");
+            x->setAttribute ("t", juce::String (e.timeMs));
+            x->setAttribute ("id", e.id);
+            x->setAttribute ("track", e.track);
+            x->setAttribute ("action", e.action);
+            x->setAttribute ("type", e.type);
+            x->setAttribute ("lo", e.bandLo);
+            x->setAttribute ("hi", e.bandHi);
+            x->setAttribute ("boost", (double) e.boost);
+            x->setAttribute ("profile", e.profile);
+        }
+    }
     copyXmlToBinary (xml, destData);
 }
 
@@ -389,7 +456,8 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
         selectedProfile = profile;
     selectedTargetSong = xml->getIntAttribute ("targetSong", -1);
     activeTab = xml->getIntAttribute ("tab", 0);
-    autoReset = xml->getBoolAttribute ("autoReset", true);
+    // Ältere Stände (vor 1.4.0) hatten "von vorn messen" an; ab jetzt läuft die Messung gleitend weiter
+    autoReset = xml->getIntAttribute ("stateVersion", 1) >= 2 ? xml->getBoolAttribute ("autoReset", false) : false;
     matchLoudness = xml->getBoolAttribute ("match", true);
     refTrimDb = (float) xml->getDoubleAttribute ("trim", 0.0);
     refLoop = xml->getBoolAttribute ("loop", false);
@@ -397,6 +465,25 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
     loopEndSec = xml->getDoubleAttribute ("loopEnd", 0.0);
     for (size_t i = 0; i < markers.size(); ++i)
         markers[i] = xml->getDoubleAttribute ("marker" + juce::String ((int) i), -1.0);
+
+    {
+        const juce::ScopedLock sl (logLock);
+        log.clear();
+        for (auto* x : xml->getChildWithTagNameIterator ("Log"))
+        {
+            LogEntry e;
+            e.timeMs = x->getStringAttribute ("t").getLargeIntValue();
+            e.id = x->getStringAttribute ("id");
+            e.track = x->getStringAttribute ("track");
+            e.action = x->getStringAttribute ("action");
+            e.type = x->getIntAttribute ("type", 0);
+            e.bandLo = x->getIntAttribute ("lo", -1);
+            e.bandHi = x->getIntAttribute ("hi", -1);
+            e.boost = (float) x->getDoubleAttribute ("boost", 0.0);
+            e.profile = x->getStringAttribute ("profile");
+            log.push_back (e);
+        }
+    }
 
     const juce::File refFile (xml->getStringAttribute ("refPath"));
     if (refFile.existsAsFile())

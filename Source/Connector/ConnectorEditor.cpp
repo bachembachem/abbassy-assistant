@@ -9,7 +9,7 @@ using namespace ui;
 ConnectorEditor::ConnectorEditor (ConnectorProcessor& p) : juce::AudioProcessorEditor (&p), proc (p)
 {
     setLookAndFeel (&look);
-    setSize (460, 330);
+    setSize (460, 420);
 
     {
         int numGroups = 0;
@@ -41,7 +41,35 @@ ConnectorEditor::ConnectorEditor (ConnectorProcessor& p) : juce::AudioProcessorE
     resetButton.onClick = [this] { proc.resetAnalysis(); };
     addAndMakeVisible (resetButton);
 
-    startTimerHz (8);
+    trimSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    trimSlider.setRange (-24.0, 12.0, 0.1);
+    trimSlider.setNumDecimalPlacesToDisplay (1);
+    trimSlider.setTextValueSuffix (" dB");
+    trimSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 24);
+    trimSlider.setDoubleClickReturnValue (true, 0.0);
+    trimSlider.setValue (proc.trimDb.load(), juce::dontSendNotification);
+    trimSlider.onValueChange = [this] { proc.trimDb = (float) trimSlider.getValue(); };
+    addAndMakeVisible (trimSlider);
+
+    helpButton.setTooltip ("Hilfe");
+    helpButton.onClick = [this]
+    {
+        juce::AlertWindow::showMessageBoxAsync (
+            juce::MessageBoxIconType::InfoIcon, juce::String::fromUTF8 ("Hilfe: Abbassy Connector"),
+            juce::String::fromUTF8 (
+                "Wo gehört der Connector hin?\n"
+                "Auf jede Spur oder Gruppe, die du messen lassen willst, und dort ans ENDE der Effektkette (nach EQ, Kompressor, Hall). "
+                "Dann misst er genau das, was den Mix erreicht.\n\n"
+                "Der Abbassy Assistant gehört auf den Master.\n\n"
+                "Rolle: Sag dem Connector, was die Spur ist (Stimme, Kick, Tabla ...). Nur so kann der Assistant sagen, welche Spur etwas ändern soll.\n\n"
+                "Pegel-Regler: Der Fader im FL-Mixer sitzt hinter allen Plugins, deshalb hat der Connector einen eigenen Regler. "
+                "Bei 0 dB bleibt das Signal unverändert. Die Vorschläge des Assistants nennen oft den Zielwert für diesen Regler.\n\n"
+                "Rotes Pulsieren: Dieser Kanal stört gerade den Mix. Der Assistant sagt dir im Hinweis, was du tun sollst."),
+            "OK", this);
+    };
+    addAndMakeVisible (helpButton);
+
+    startTimerHz (24);
 }
 
 ConnectorEditor::~ConnectorEditor()
@@ -52,6 +80,9 @@ ConnectorEditor::~ConnectorEditor()
 void ConnectorEditor::timerCallback()
 {
     snap = proc.getSnapshot();
+    problem = proc.problemLevel();
+    if (! trimSlider.isMouseButtonDown())
+        trimSlider.setValue (proc.trimDb.load(), juce::dontSendNotification);
     assistant = proc.assistantPresent();
     hub = proc.hubAvailable();
     if (! nameEdit.hasKeyboardFocus (true) && nameEdit.getText().isEmpty() && proc.hostTrackName().isNotEmpty())
@@ -68,7 +99,10 @@ void ConnectorEditor::resized()
     roleBox.setBounds (r.removeFromTop (30));
     r.removeFromTop (26);
     levelBox.setBounds (r.removeFromTop (30));
-    resetButton.setBounds (getWidth() - 18 - 110, 18 + 14, 110, 30);
+    r.removeFromTop (26);
+    trimSlider.setBounds (r.removeFromTop (28));
+    resetButton.setBounds (getWidth() - 18 - 110 - 40, 18 + 14, 110, 30);
+    helpButton.setBounds (getWidth() - 18 - 30, 18 + 14, 30, 30);
 }
 
 void ConnectorEditor::paint (juce::Graphics& g)
@@ -115,9 +149,10 @@ void ConnectorEditor::paint (juce::Graphics& g)
     g.drawText (juce::String::fromUTF8 ("NAME"), 18, nameEdit.getY() - 17, 200, 14, juce::Justification::centredLeft);
     g.drawText (juce::String::fromUTF8 ("ROLLE DIESER SPUR"), 18, roleBox.getY() - 17, 200, 14, juce::Justification::centredLeft);
     g.drawText (juce::String::fromUTF8 ("EBENE"), 18, levelBox.getY() - 17, 200, 14, juce::Justification::centredLeft);
+    g.drawText (juce::String::fromUTF8 ("PEGEL-REGLER (WIRKT HINTER ALLEN ANDEREN PLUGINS)"), 18, trimSlider.getY() - 17, 420, 14, juce::Justification::centredLeft);
 
     // Mini-Spektrum und Pegel
-    auto area = juce::Rectangle<int> (18, levelBox.getBottom() + 16, getWidth() - 36, getHeight() - levelBox.getBottom() - 30);
+    auto area = juce::Rectangle<int> (18, trimSlider.getBottom() + 16, getWidth() - 36, getHeight() - trimSlider.getBottom() - 30);
     g.setColour (field);
     g.fillRoundedRectangle (area.toFloat(), 6.0f);
 
@@ -148,5 +183,18 @@ void ConnectorEditor::paint (juce::Graphics& g)
         g.setColour (dim);
         g.setFont (font (12.5f));
         g.drawText (juce::String::fromUTF8 ("Spiele das Lied ab, dann erscheinen hier die Messwerte."), area, juce::Justification::centred);
+    }
+
+    // Dieser Kanal stört den Mix: sanftes rotes Pulsieren
+    if (problem > 0)
+    {
+        const float phase = 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounterHiRes() * 0.0042f);
+        const float a = (0.25f + 0.55f * phase) * (0.5f + 0.5f * (float) problem / 255.0f);
+        g.setColour (bad.withAlpha (a));
+        g.drawRect (getLocalBounds(), 3);
+        g.fillEllipse (getWidth() - 120.0f, 12.0f, 9.0f, 9.0f);
+        g.setColour (bad.withAlpha (0.6f + 0.4f * phase));
+        g.setFont (font (11.5f, true));
+        g.drawText (juce::String::fromUTF8 ("Stört den Mix"), getWidth() - 106, 7, 100, 18, juce::Justification::centredLeft);
     }
 }

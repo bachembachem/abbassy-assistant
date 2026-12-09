@@ -108,6 +108,44 @@ void Profile::recompute()
     tpMean = (float) (t / n); widthMean = (float) (w / n); lowWidthMean = (float) (lw / n);
 }
 
+void Profile::addRoleSample (const RoleStat& s)
+{
+    for (auto& r : roleStats)
+        if (r.role == s.role)
+        {
+            const float n = (float) r.count, w = (float) std::max (1, s.count);
+            r.relLevelDb = (r.relLevelDb * n + s.relLevelDb * w) / (n + w);
+            r.plr = (r.plr * n + s.plr * w) / (n + w);
+            r.lra = (r.lra * n + s.lra * w) / (n + w);
+            for (size_t i = 0; i < r.norm.size(); ++i)
+                r.norm[i] = (r.norm[i] * n + s.norm[i] * w) / (n + w);
+            r.count += (int) w;
+            return;
+        }
+    roleStats.push_back (s);
+    roleStats.back().count = std::max (1, s.count);
+}
+
+const RoleStat* Profile::findRole (int role) const
+{
+    for (auto& r : roleStats)
+        if (r.role == role)
+            return &r;
+    return nullptr;
+}
+
+std::string Profile::titleList() const
+{
+    std::string out = name + "\n";
+    if (! author.empty())
+        out += "von " + author + "\n";
+    out += "\n";
+    int i = 1;
+    for (auto& s : songs)
+        out += std::to_string (i++) + ". " + s.name + "\n";
+    return out;
+}
+
 std::string Profile::serialise (bool forSharing) const
 {
     std::ostringstream o;
@@ -125,6 +163,8 @@ std::string Profile::serialise (bool forSharing) const
           << s.snap.widthPct << "\t" << s.snap.lowWidthPct << "\t" << s.snap.correlation << "\t" << s.snap.durationSec << "\t"
           << joinFloats (s.snap.bandDb) << "\t" << joinFloats (s.snap.bandWidth) << "\t" << clean (s.from) << "\n";
     }
+    for (auto& r : roleStats)
+        o << "role\t" << r.role << "\t" << r.count << "\t" << r.relLevelDb << "\t" << r.plr << "\t" << r.lra << "\t" << joinFloats (r.norm) << "\n";
     return o.str();
 }
 
@@ -153,6 +193,17 @@ bool Profile::parse (const std::string& text, Profile& out)
             p.description = f[1];
         else if (f[0] == "boost" && f.size() >= 2)
             parseFloats (f[1], p.userTolBoost);
+        else if (f[0] == "role" && f.size() >= 7)
+        {
+            RoleStat r;
+            float roleId = 0, cnt = 0;
+            if (parseFloat (f[1], roleId) && parseFloat (f[2], cnt) && parseFloat (f[3], r.relLevelDb)
+                && parseFloat (f[4], r.plr) && parseFloat (f[5], r.lra) && parseFloats (f[6], r.norm))
+            {
+                r.role = (int) roleId; r.count = (int) cnt;
+                p.roleStats.push_back (r);
+            }
+        }
         else if (f[0] == "song" && f.size() >= 13)
         {
             SongEntry s;
@@ -202,6 +253,9 @@ Profile Profile::merge (const Profile& a, const Profile& b, const std::string& n
     const float wa = (float) std::max<size_t> (1, a.songs.size()), wb = (float) std::max<size_t> (1, b.songs.size());
     for (size_t i = 0; i < m.userTolBoost.size(); ++i)
         m.userTolBoost[i] = (a.userTolBoost[i] * wa + b.userTolBoost[i] * wb) / (wa + wb);
+    for (auto src : { &a, &b })
+        for (auto& r : src->roleStats)
+            m.addRoleSample (r);
     m.recompute();
     return m;
 }

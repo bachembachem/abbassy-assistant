@@ -10,14 +10,16 @@ namespace afg
 {
 struct Advice
 {
-    enum class Area { Mix, Master };
+    enum class Area { Mix, Master, Idea };
 
     Area area = Area::Mix;
     std::string id;       // stabil, z. B. "eq:200-315" (für "Erledigt" / "Nicht mein Stil")
     std::string track;    // z. B. "Summe"
     std::string tool;     // z. B. "EQ", "Limiter"
     std::string action;   // kurze Anweisung
+    std::string detail;   // exakte Einstellwerte (z. B. Kompressor: Threshold, Ratio, Attack ...), kann leer sein
     std::string why;      // Begründung
+    int slot = -1;        // Kanal (Platz im Hub), der geändert werden soll; -1 = keiner
     float severity = 0.0f;
     bool isGood = false;  // "passt" - nur zur Bestätigung
     int bandLo = -1, bandHi = -1; // betroffene Bänder (für den Lerneffekt)
@@ -36,13 +38,40 @@ struct Report
     std::vector<Advice> advice;       // nach Wichtigkeit sortiert
 };
 
-constexpr double kMinAnalysedSeconds = 12.0;
+constexpr double kMinAnalysedSeconds = 25.0;   // so lange wird gemessen, bevor die ersten Hinweise kommen
 
-Report analyse (const Snapshot& mine, const Target& target, const std::string& trackLabel = "Summe");
+Report analyse (const Snapshot& mine, const Target& target, const std::string& trackLabel = "MASTER");
 
 // Ordnet die EQ- und Stereo-Hinweise den Kanälen zu, die sie verursachen (Daten der Abbassy Connectors).
 // Ohne Kanäle bleibt der Report unverändert.
 void attributeToChannels (Report& rep, const Snapshot& mine, const std::vector<ChannelInfo>& channels);
+
+// --- Rollen, Sidechain, Hall/Delay -------------------------------------------------------------------------
+struct ChannelTimeline { int slot = -1; std::vector<TimelineBin> bins; };
+
+// Kompressor-Werte, abgeleitet aus Spitzenpegel, gewünschter Spitzenreduktion, Rolle und Tempo
+struct CompSettings
+{
+    float thresholdDb = 0, ratio = 3, attackMs = 10, releaseMs = 80, kneeDb = 3, makeupDb = 0, mixPct = 100;
+    bool parallel = false;
+};
+CompSettings compressorFor (int role, float peakDb, float reductionDb, float bpm, bool parallel);
+std::string describe (const CompSettings& c);
+
+// Pegel, Klangfarbe und Kompression je Rolle gegen das, was im Profil gelernt wurde (oder gegen Standardwerte)
+void adviseRoles (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels, const Profile* profile, float bpm);
+// Gleichzeitig spielende Kanäle im selben Frequenzbereich: Sidechain-Vorschläge
+void adviseSidechain (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels,
+                      const std::vector<ChannelTimeline>& timelines, float bpm);
+// Hall-/Delay-Rückweg
+void adviseEffects (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels, const Profile* profile, float bpm);
+// Doppelte entfernen, nach Wichtigkeit sortieren
+void finishReport (Report& rep);
+// Stärke der "Problem"-Markierung je Hub-Platz (0..255), aus den offenen Hinweisen
+void problemLevels (const std::vector<Advice>& open, uint8_t* out /* kHubSlots */);
+
+// Werte je Rolle aus dem ganzen Song (Langzeit) für "Mix als Vorbild aufnehmen"
+std::vector<RoleStat> measureRoleStats (const std::vector<ChannelInfo>& channels, const Snapshot& masterLong);
 
 // Hilfen für die Anzeige (Komma als Dezimaltrenner, unabhängig von der Systemsprache)
 std::string fmt (float value, int decimals = 1);

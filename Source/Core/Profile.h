@@ -15,6 +15,17 @@ struct SongEntry
     Snapshot snap;
 };
 
+// Was in deinen guten Songs für eine Rolle (Kick, Stimme ...) typisch ist. Entsteht aus "Mix als Vorbild aufnehmen".
+struct RoleStat
+{
+    int role = 0;
+    int count = 0;                              // aus wie vielen aufgenommenen Mixen
+    float relLevelDb = -12.0f;                  // Lautheit der Rolle minus Lautheit des ganzen Mixes
+    float plr = 10.0f;                          // Spitze minus Lautheit (Dynamik der Rolle)
+    float lra = 4.0f;
+    BandArray norm = makeBandArray (0.0f);      // Spektralform (ohne Pegel)
+};
+
 struct Profile
 {
     std::string name = "Neues Profil";
@@ -30,7 +41,12 @@ struct Profile
     float lufsMean = -10.0f, lraMean = 0.0f, plrMean = 9.0f, tpMean = -1.0f;
     float widthMean = 60.0f, lowWidthMean = 10.0f;
 
+    std::vector<RoleStat> roleStats;
+
     void recompute();
+    void addRoleSample (const RoleStat& sample);        // laufender Mittelwert je Rolle
+    const RoleStat* findRole (int role) const;
+    std::string titleList() const;                       // alle Songtitel, einer pro Zeile (zum Kopieren)
 
     // forSharing: ohne Dateipfade (nur Messwerte, kein Audio, keine Ordnernamen vom eigenen Rechner)
     std::string serialise (bool forSharing = false) const;

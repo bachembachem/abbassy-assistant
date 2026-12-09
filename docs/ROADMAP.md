@@ -19,3 +19,7 @@ Eigene EQ-/Kompressor-/Saettigungs-Module, damit die Ratschlaege 1:1 angewendet 
 ## Sonstiges
 - Signierung/Notarisierung fuer Mac, Windows-Build.
 - JUCE-Lizenz (AGPL oder kommerziell) vor oeffentlicher Verbreitung klaeren.
+
+## Stand 1.4.0
+Gleitende Messung (60 s), Rollen-Lernen im Profil, Kompressor-/Sidechain-/Hall-Vorschläge, Protokoll, Pegel-Regler im Connector.
+Noch offen und nur nach Freigabe: Repo privat stellen, Online-Profilbibliothek mit Konten und Admin, KI-Chat zu afghanischer Musik, Windows-Build, Signierung/Notarisierung.

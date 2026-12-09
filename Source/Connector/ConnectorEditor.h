@@ -20,6 +20,9 @@ private:
     juce::ComboBox roleBox, levelBox;
     juce::TextEditor nameEdit;
     juce::TextButton resetButton { "Neu messen" };
+    juce::TextButton helpButton { "?" };
+    juce::Slider trimSlider;
+    int problem = 0;
 
     afg::Snapshot snap;
     bool assistant = false;

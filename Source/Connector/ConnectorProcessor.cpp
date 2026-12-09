@@ -56,10 +56,12 @@ public:
             if (fs > 0.0 && now - lastPublish > 150.0)
             {
                 lastPublish = now;
-                const auto snap = analyzer.snapshot();
+                const auto snap = analyzer.snapshot (afg::kWindowSeconds);
+                const auto snapLong = analyzer.snapshot();
                 {
                     const juce::SpinLock::ScopedLockType sl (owner.snapLock);
                     owner.published = snap;
+                    owner.publishedLong = snapLong;
                 }
 
                 auto& hub = afg::Hub::get();
@@ -83,10 +85,17 @@ public:
                         info.durationSec = (float) snap.durationSec;
                         info.lufs = snap.lufs;
                         info.truePeakDb = snap.truePeakDb;
+                        info.lra = snap.lra;
                         info.widthPct = snap.widthPct;
                         info.lowWidthPct = snap.lowWidthPct;
                         info.bandDb = snap.bandDb;
+                        info.durationLong = (float) snapLong.durationSec;
+                        info.lufsLong = snapLong.lufs;
+                        info.truePeakLong = snapLong.truePeakDb;
+                        info.lraLong = snapLong.lra;
+                        info.bandDbLong = snapLong.bandDb;
                         info.liveDb = snap.liveBandDb;
+                        info.trimDb = owner.trimDb.load();
                         info.heartbeatMs = afg::Hub::nowMs();
                         hub.publish (slot, info);
                     }
@@ -135,7 +144,10 @@ bool ConnectorProcessor::isBusesLayoutSupported (const BusesLayout& layouts) con
 void ConnectorProcessor::prepareToPlay (double sampleRate, int)
 {
     hostSampleRate = sampleRate;
-    resetRequested = true;
+    envelope.prepare (sampleRate);
+    envelopeRunning = false;
+    trimGain.reset (sampleRate, 0.03);
+    trimGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (trimDb.load()));
 }
 
 void ConnectorProcessor::pushToAnalysis (const float* l, const float* r, int n)
@@ -163,23 +175,48 @@ void ConnectorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     if (nch == 0 || n == 0)
         return;
 
-    if (auto* ph = getPlayHead())
+    // Pegel-Regler: bei 0 dB bleibt das Signal Bit für Bit unverändert
+    trimGain.setTargetValue (juce::Decibels::decibelsToGain (trimDb.load()));
+    if (trimGain.isSmoothing() || std::fabs (trimGain.getTargetValue() - 1.0f) > 1.0e-6f)
     {
-        if (auto pos = ph->getPosition())
+        for (int i = 0; i < n; ++i)
         {
-            const bool playing = pos->getIsPlaying();
-            if (playing && ! wasPlaying)
-            {
-                const auto t = pos->getTimeInSeconds();
-                if (! t.hasValue() || *t < 0.25)
-                    resetRequested = true;
-            }
-            wasPlaying = playing;
+            const float g = trimGain.getNextValue();
+            for (int ch = 0; ch < nch; ++ch)
+                buffer.getWritePointer (ch)[i] *= g;
         }
     }
 
-    // Das Audio bleibt unverändert, es wird nur mitgehört.
-    pushToAnalysis (buffer.getReadPointer (0), buffer.getReadPointer (nch > 1 ? 1 : 0), n);
+    // Song-Position (für den zeitgleichen Vergleich der Kanäle) und Wiedergabe-Status
+    bool playing = false;
+    double t0 = -1.0;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            playing = pos->getIsPlaying();
+            if (const auto t = pos->getTimeInSeconds())
+                t0 = *t;
+            wasPlaying = playing;
+        }
+
+    const float* l = buffer.getReadPointer (0);
+    const float* r = buffer.getReadPointer (nch > 1 ? 1 : 0);
+    if (playing && envelope.isPrepared())
+    {
+        if (t0 < 0.0)
+            t0 = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        const int s = slot.load (std::memory_order_relaxed);
+        envelopeRunning = true;
+        envelope.process (l, r, n, t0, [this, s] (int32_t id, const float* db) { afg::Hub::get().writeBin (s, instanceId, id, db); });
+    }
+    else if (envelopeRunning)
+    {
+        envelope.reset();
+        envelopeRunning = false;
+    }
+
+    // Das Audio wird nur mitgehört (nach dem Pegel-Regler, also so, wie es den Mix erreicht).
+    pushToAnalysis (l, r, n);
 }
 
 afg::Snapshot ConnectorProcessor::getSnapshot() const
@@ -227,6 +264,7 @@ void ConnectorProcessor::getStateInformation (juce::MemoryBlock& destData)
     juce::XmlElement xml ("AbbassyConnector");
     xml.setAttribute ("role", role.load());
     xml.setAttribute ("level", level.load());
+    xml.setAttribute ("trim", (double) trimDb.load());
     {
         const juce::ScopedLock sl (labelLock);
         xml.setAttribute ("label", label);
@@ -242,6 +280,7 @@ void ConnectorProcessor::setStateInformation (const void* data, int sizeInBytes)
         {
             role = juce::jlimit (0, afg::kNumRoles - 1, xml->getIntAttribute ("role", 0));
             level = juce::jlimit (0, 1, xml->getIntAttribute ("level", 0));
+            trimDb = (float) juce::jlimit (-24.0, 12.0, xml->getDoubleAttribute ("trim", 0.0));
             setLabel (xml->getStringAttribute ("label"));
         }
     }

@@ -14,12 +14,17 @@ Installation
 3. FL Studio starten: Options > Manage plugins > "Find installed plugins" (Start scan).
 
 Benutzung in FL Studio
-1. Master: im Mixer auf einen Effekt-Slot des Master-Kanals klicken und "Abbassy Assistant" wählen.
-2. Spuren: auf jeden Mixer-Kanal, den du kontrollieren willst, "Abbassy Connector" setzen.
+1. Master: im Mixer auf den LETZTEN freien Effekt-Slot des Master-Kanals klicken (nach EQ, Kompressor, Limiter)
+   und "Abbassy Assistant" wählen.
+2. Spuren: auf jeden Mixer-Kanal, den du kontrollieren willst, "Abbassy Connector" setzen, und zwar als LETZTES
+   Plugin der Effektkette dieses Kanals. (Er misst dann das, was den Mix erreicht. Der Fader von FL Studio sitzt
+   hinter den Plugins, darum hat der Connector einen eigenen Pegel-Regler.)
    Beim Connector die Rolle wählen (Stimme, Bass, Schlagzeug, Tabla, Harmonium, ...) und optional einen Namen.
    "Einzelne Spur" für normale Kanäle, "Gruppe" für Kanäle, in die du mehrere Spuren geleitet hast.
-3. Song von vorn abspielen. Im Assistant zeigt der Reiter "Kanäle" alle verbundenen Spuren,
+3. Song abspielen. Nach etwa 25 Sekunden kommen die ersten Hinweise, danach misst das Plugin laufend weiter. Im Assistant zeigt der Reiter "Kanäle" alle verbundenen Spuren,
    und die Hinweise rechts nennen den Kanal, den du ändern sollst.
+Hilfe: Im Assistant und im Connector gibt es oben einen Knopf mit einem Fragezeichen (?).
+Wichtig bei einem Update: beide Plugins (Assistant und Connector) ersetzen und FL Studio die Plugins neu scannen lassen.
 Tipp: Der Connector zeigt oben an, ob er den Assistant gefunden hat ("Verbunden mit Abbassy Assistant").
 
 Von Hand installieren (falls das Skript nicht läuft)

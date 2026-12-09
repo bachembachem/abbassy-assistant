@@ -239,6 +239,26 @@ int main (int argc, char** argv)
            && std::fabs (proc2.refTrimDb.load() + 2.5f) < 0.01f && proc2.markers[0] == 5.0, "Plugin-Zustand wird gespeichert und geladen");
     proc.selectedTargetSong = -1; proc.activeTab = 0; proc.refTrimDb = 0.0f;
 
+    // Neu in 1.4.0: Protokoll wird im Projekt gespeichert, "von vorn messen" ist standardmäßig aus
+    {
+        check (! AbbassyProcessor().autoReset.load(), "Standard: nicht bei jedem Start von vorn messen");
+        AbbassyProcessor::LogEntry e;
+        e.timeMs = juce::Time::currentTimeMillis(); e.id = "eq:200-315"; e.track = "MASTER"; e.action = "Bell -2,0 dB bei 250 Hz"; e.type = 1;
+        e.bandLo = 9; e.bandHi = 11; e.boost = 1.0f; e.profile = "Testprofil";
+        proc.addLog (e);
+        e.id = "master:peak"; e.type = 0; e.bandLo = -1; proc.addLog (e);
+        juce::MemoryBlock lb;
+        proc.getStateInformation (lb);
+        AbbassyProcessor p3;
+        p3.setStateInformation (lb.getData(), (int) lb.getSize());
+        check (p3.getLog().size() == 2 && p3.isLogged ("eq:200-315") && p3.getLog()[0].bandHi == 11, "Protokoll wird mit dem Projekt gespeichert");
+        AbbassyProcessor::LogEntry gone;
+        check (p3.removeLog ("eq:200-315", &gone) && gone.type == 1 && ! p3.isLogged ("eq:200-315"), "Rückgängig entfernt den Eintrag");
+        AbbassyProcessor fresh;
+        check (fresh.getLog().empty(), "Neues Projekt: leeres Protokoll");
+        proc.removeLog ("eq:200-315"); proc.removeLog ("master:peak");
+    }
+
     // Profil-Datei: Export / Import
     {
         const auto file = out.getChildFile ("export.afgprofile");
@@ -259,7 +279,7 @@ int main (int argc, char** argv)
     pump (500);
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setBounds (0, 0, 1120, 720);
+        ed->setBounds (0, 0, 1200, 780);
         for (int tab = 0; tab < 3; ++tab)
         {
             proc.activeTab = tab;
@@ -276,7 +296,7 @@ int main (int argc, char** argv)
     {
         proc.activeTab = tab;
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setBounds (0, 0, 1120, 720);
+        ed->setBounds (0, 0, 1200, 780);
         if (tab == 2)
         {
             for (int i = 0; i < ed->getNumChildComponents(); ++i)
@@ -338,7 +358,7 @@ int main (int argc, char** argv)
             check (named, "EQ-Hinweis nennt das Harmonium");
 
             std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-            ed->setBounds (0, 0, 1120, 720);
+            ed->setBounds (0, 0, 1200, 780);
             for (int i = 0; i < ed->getNumChildComponents(); ++i)
                 if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
                     if (tb->getButtonText().startsWith (juce::String::fromUTF8 ("Kan")))
@@ -351,6 +371,44 @@ int main (int argc, char** argv)
             juce::FileOutputStream os (file);
             png.writeImageToStream (img, os);
             check (file.getSize() > 5000, "Screenshot Kanäle-Reiter geschrieben");
+
+            // Hilfe und Protokoll
+            auto clickButton = [&] (const juce::String& txt)
+            {
+                for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                    if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                        if (tb->getButtonText() == txt && tb->isVisible()) { tb->triggerClick(); return true; }
+                return false;
+            };
+            for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                    if (tb->getButtonText() == "Mix") tb->triggerClick();
+            AbbassyProcessor::LogEntry le;
+            le.timeMs = juce::Time::currentTimeMillis(); le.id = "eq:200-315"; le.track = "MASTER"; le.action = "Bell -2,0 dB bei 250 Hz, Q 2,1"; le.type = 0;
+            proc.addLog (le);
+            le.id = "eq:2000-4000"; le.type = 1; le.action = "High-Shelf -1,5 dB ab 4 kHz"; proc.addLog (le);
+            pump (300);
+            check (clickButton ("?"), "Hilfe-Knopf vorhanden");
+            pump (200);
+            for (auto name : { "ui_help.png" })
+            {
+                auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                const auto f = out.getChildFile (name);
+                f.deleteFile();
+                juce::FileOutputStream o (f);
+                png.writeImageToStream (im, o);
+            }
+            clickButton ("?");
+            check (clickButton ("Protokoll"), "Protokoll-Knopf vorhanden");
+            pump (300);
+            {
+                auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                const auto f = out.getChildFile ("ui_protocol.png");
+                f.deleteFile();
+                juce::FileOutputStream o (f);
+                png.writeImageToStream (im, o);
+            }
+            proc.removeLog ("eq:200-315"); proc.removeLog ("eq:2000-4000");
         }
     }
 

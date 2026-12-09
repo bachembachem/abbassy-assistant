@@ -7,7 +7,9 @@
 
 #include "Advisor.h"
 #include "Analyzer.h"
+#include "Dsp.h"
 #include "Profile.h"
+#include "Roles.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (! (cond)) { std::printf ("FEHLER: %s  (%s:%d)\n", msg, __FILE__, __LINE__); ++failures; } } while (0)
@@ -224,6 +226,165 @@ int main()
         std::string old = "AFGPROFILE 1\nname\tAlt\nboost\t" + std::string ("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0") + "\n";
         afg::Profile oldP;
         CHECK (afg::Profile::parse (old, oldP) && oldP.name == "Alt" && oldP.author.empty(), "altes Format lesbar");
+    }
+
+    // ---- Gleitendes Fenster -----------------------------------------------------------------------
+    {
+        // 30 s laut bei 1 kHz, danach 30 s leiser bei 100 Hz: Fenster 20 s sieht nur den zweiten Teil
+        const size_t m = (size_t) (fs * 60);
+        std::vector<float> x (m);
+        for (size_t i = 0; i < m; ++i)
+            x[i] = i < m / 2 ? (float) (0.3 * std::sin (2.0 * kPi * 1000.0 * (double) i / fs))
+                             : (float) (0.05 * std::sin (2.0 * kPi * 100.0 * (double) i / fs));
+        afg::Analyzer a; a.prepare (fs);
+        for (size_t pos = 0; pos < m; pos += 480) a.process (x.data() + pos, x.data() + pos, (int) std::min<size_t> (480, m - pos));
+        const auto all = a.snapshot(), win = a.snapshot (20.0);
+        CHECK (win.durationSec > 17.0 && win.durationSec < 21.0, "Fenster: Dauer etwa 20 s");
+        CHECK (all.bandDb[16] > all.bandDb[6] - 30.0f, "Langzeit enthält den 1-kHz-Teil");
+        CHECK (win.bandDb[16] < win.bandDb[6] - 20.0f, "Fenster enthält nur den 100-Hz-Teil");
+        CHECK (win.lufs < all.lufs - 3.0f, "Fenster: Lautheit niedriger als Langzeit");
+        CHECK (win.truePeakDb < -20.0f && all.truePeakDb > -12.0f, "Fenster: True Peak nur aus dem Fenster");
+    }
+
+    // ---- Spektrumanzeige ---------------------------------------------------------------------------
+    {
+        std::vector<float> x (afg::LiveSpectrum::kN);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = (float) (0.1 * std::sin (2.0 * kPi * 1000.0 * (double) i / fs));
+        afg::LiveSpectrum ls;
+        std::vector<float> out (afg::LiveSpectrum::kPoints);
+        ls.compute (x.data(), fs, out.data());
+        int best = 0;
+        for (int i = 0; i < afg::LiveSpectrum::kPoints; ++i) if (out[(size_t) i] > out[(size_t) best]) best = i;
+        NEAR (afg::LiveSpectrum::pointFreq (best), 1000.0, 90.0, "Live-Spektrum: Spitze bei 1 kHz");
+        CHECK (out[(size_t) afg::LiveSpectrum::kPoints - 1] <= afg::kDbFloor + 0.1f, "Oberhalb der halben Abtastrate: kein Signal");
+    }
+
+    // ---- Frequenzgruppen-Verlauf -----------------------------------------------------------------
+    {
+        afg::BandEnvelope env; env.prepare (fs);
+        std::vector<float> x ((size_t) fs * 2);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = (float) (0.2 * std::sin (2.0 * kPi * 60.0 * (double) i / fs));
+        int bins = 0; float g0 = -200, g3 = 0;
+        env.process (x.data(), x.data(), (int) x.size(), 10.0, [&] (int id, const float* db) { ++bins; if (id > 215) { g0 = db[0]; g3 = db[3]; } });
+        CHECK (bins >= 38 && bins <= 41, "Verlauf: 40 Abschnitte in 2 s");
+        CHECK (g0 > -20.0f && g3 < g0 - 40.0f, "Verlauf: 60 Hz landet in der Tiefbass-Gruppe");
+    }
+
+    // ---- Hub: Verlauf und Problem-Markierung ------------------------------------------------------
+    {
+        auto& hub = afg::Hub::get();
+        const uint64_t id = 0xabcdef0123456789ull;
+        const int s = hub.claimSlot (id);
+        const float db[4] = { -20.0f, -30.0f, -40.0f, -50.0f };
+        for (int i = 0; i < 100; ++i) hub.writeBin (s, id, 1000 + i, db);
+        const auto tl = hub.readTimeline (s);
+        CHECK (tl.size() == 100 && tl.front().id == 1000 && tl.back().id == 1099, "Hub-Verlauf: 100 Abschnitte");
+        NEAR (tl[5].db[1], -30.0, 0.6, "Hub-Verlauf: Wert");
+        uint8_t lv[afg::kHubSlots] {};
+        lv[s] = 200;
+        hub.setProblems (lv);
+        CHECK (hub.problemOf (s) == 200, "Problem-Markierung");
+        hub.release (s, id);
+    }
+
+    // ---- Rollen: Lernen, Pegel, Kompressor, Sidechain ----------------------------------------------
+    {
+        const auto c = afg::compressorFor (afg::RoleVocal, -3.0f, 4.0f, 120.0f, false);
+        NEAR (c.thresholdDb, -3.0 - 4.0 * 3.0 / 2.0, 0.26, "Kompressor: Threshold aus Spitze, Reduktion, Ratio");
+        CHECK (c.ratio == 3.0f && c.attackMs > 5.0f, "Kompressor: Gesang 3:1");
+        const auto pc = afg::compressorFor (afg::RoleSnare, -4.0f, 4.0f, 120.0f, true);
+        CHECK (pc.parallel && pc.ratio == 8.0f && pc.mixPct >= 30.0f && pc.mixPct <= 50.0f, "Parallel-Kompressor: 8:1, Anteil 30 bis 50 %");
+        CHECK (afg::describe (pc).find ("Anteil") != std::string::npos, "Beschreibung nennt den Anteil");
+
+        // Profil mit Kick-Wert: Kick liegt im Vorbild -8 LU zum Mix, aktuell -14 LU
+        afg::Profile prof; prof.name = "P";
+        afg::RoleStat rs; rs.role = afg::RoleKick; rs.relLevelDb = -8.0f; rs.plr = 12.0f; rs.norm = afg::makeBandArray (0.0f);
+        prof.addRoleSample (rs); prof.addRoleSample (rs);
+        CHECK (prof.findRole (afg::RoleKick) != nullptr && prof.findRole (afg::RoleKick)->count == 2, "RoleStat: Mittelwert aus 2 Mixen");
+        afg::Profile back;
+        CHECK (afg::Profile::parse (prof.serialise (true), back) && back.findRole (afg::RoleKick) != nullptr, "RoleStat: Datei-Rundlauf");
+        NEAR (back.findRole (afg::RoleKick)->relLevelDb, -8.0, 0.01, "RoleStat: Wert nach Rundlauf");
+
+        afg::Snapshot master; master.valid = true; master.durationSec = 60; master.lufs = -10.0f; master.truePeakDb = -1.0f;
+        master.bandDb = afg::makeBandArray (-50.0f);
+        afg::ChannelInfo kick; kick.id = 1; kick.role = afg::RoleKick; kick.valid = 1; kick.slot = 3; kick.durationSec = 60;
+        kick.lufs = -24.0f; kick.truePeakDb = -4.0f; kick.bandDb = afg::makeBandArray (-60.0f); kick.durationLong = 60;
+        kick.trimDb = 1.0f;
+        afg::Report rep; rep.enoughData = true;
+        afg::adviseRoles (rep, master, { kick }, &back, 120.0f);
+        bool lvl = false, dyn = false;
+        for (auto& a : rep.advice)
+        {
+            if (a.id == "lvl:14" && a.action.find ("lauter") != std::string::npos && a.slot == 3 && a.detail.find ("1,0 dB") != std::string::npos) lvl = true;
+            if (a.id == "dyn:14" && a.tool == "Parallel-Kompressor" && a.detail.find ("Threshold") != std::string::npos && ! a.why.empty()) dyn = true;
+        }
+        CHECK (lvl, "Rolle: Kick zu leise, mit Pegel-Regler-Angabe");
+        CHECK (dyn, "Rolle: Kick-Spitzen, Parallel-Kompressor mit Begründung");
+
+        // Wiedergabe der Werte für "Mix als Vorbild"
+        afg::Snapshot ml = master;
+        afg::ChannelInfo k2 = kick; k2.lufsLong = -18.0f; k2.truePeakLong = -5.0f; k2.bandDbLong = afg::makeBandArray (-60.0f); k2.durationLong = 60;
+        const auto stats = afg::measureRoleStats ({ k2 }, ml);
+        CHECK (stats.size() == 1 && std::fabs (stats[0].relLevelDb + 8.0f) < 0.01f && std::fabs (stats[0].plr - 13.0f) < 0.01f, "Rollen-Werte für das Profil");
+
+        // Sidechain: Kick und Bass spielen gleichzeitig im Tiefbass
+        afg::ChannelInfo bass = kick; bass.id = 2; bass.role = afg::RoleBass; bass.slot = 4; bass.lufs = -18.0f; bass.truePeakDb = -8.0f;
+        kick.bandDb = afg::makeBandArray (-90.0f); bass.bandDb = afg::makeBandArray (-90.0f); master.bandDb = afg::makeBandArray (-90.0f);
+        for (int b = 0; b <= 6; ++b) { kick.bandDb[(size_t) b] = -40.0f; bass.bandDb[(size_t) b] = -38.0f; master.bandDb[(size_t) b] = -35.0f; }
+        afg::ChannelTimeline tk, tb; tk.slot = 3; tb.slot = 4;
+        for (int i = 0; i < 200; ++i)
+        {
+            afg::TimelineBin a; a.id = 500 + i; for (auto& v : a.db) v = -90.0f;
+            auto b = a;
+            if (i % 8 < 3) a.db[0] = -20.0f;           // Kick-Schläge
+            if (i % 8 < 6) b.db[0] = -22.0f;           // Bass spielt länger
+            tk.bins.push_back (a); tb.bins.push_back (b);
+        }
+        afg::Report r2; r2.enoughData = true;
+        afg::adviseSidechain (r2, master, { kick, bass }, { tk, tb }, 120.0f);
+        bool sc = false;
+        for (auto& a : r2.advice)
+            if (a.tool == "Sidechain" && a.slot == 4 && a.detail.find ("Ratio 4:1") != std::string::npos && a.why.find ("FL Studio") != std::string::npos) sc = true;
+        CHECK (sc, "Sidechain: Kick ducked Bass, mit Werten und Begründung");
+
+        // Ohne Überlappung kein Hinweis
+        afg::ChannelTimeline tb2 = tb;
+        for (size_t i = 0; i < tb2.bins.size(); ++i) { tb2.bins[i].db[0] = (i % 8 >= 4) ? -22.0f : -90.0f; }
+        for (size_t i = 0; i < tk.bins.size(); ++i) tk.bins[i].db[0] = (i % 8 < 3) ? -20.0f : -90.0f;
+        afg::Report r3; r3.enoughData = true;
+        afg::adviseSidechain (r3, master, { kick, bass }, { tk, tb2 }, 120.0f);
+        CHECK (r3.advice.empty(), "Sidechain: kein Hinweis ohne gleichzeitiges Spielen");
+
+        // Problem-Markierung aus offenen Hinweisen
+        uint8_t lv[afg::kHubSlots];
+        afg::problemLevels (r2.advice, lv);
+        CHECK (lv[4] > 0 && lv[3] == 0, "Problem-Markierung nur am betroffenen Kanal");
+    }
+
+    // ---- Hall / Delay ------------------------------------------------------------------------------
+    {
+        afg::Snapshot master; master.valid = true; master.durationSec = 60; master.lufs = -10.0f; master.bandDb = afg::makeBandArray (-50.0f);
+        afg::ChannelInfo fx; fx.id = 7; fx.role = afg::RoleReverbReturn; fx.valid = 1; fx.slot = 9; fx.durationSec = 60; fx.lufs = -14.0f; fx.truePeakDb = -8.0f;
+        fx.bandDb = afg::makeBandArray (-60.0f);
+        for (int b = 0; b <= 10; ++b) fx.bandDb[(size_t) b] = -50.0f;
+        afg::Report rep; rep.enoughData = true;
+        afg::adviseEffects (rep, master, { fx }, nullptr, 100.0f);
+        bool lvl = false, hp = false, timing = false;
+        for (auto& a : rep.advice)
+        {
+            if (a.id == "fx:level") lvl = true;
+            if (a.id == "fx:hp") hp = true;
+            if (a.id == "fx:timing" && a.detail.find ("600 ms") != std::string::npos) timing = true;   // 1/4 bei 100 BPM
+        }
+        CHECK (lvl && hp && timing, "Hall: Pegel, Hochpass und Zeitwerte aus dem Tempo");
+    }
+
+    // ---- Titelliste ------------------------------------------------------------------------------
+    {
+        afg::Profile p; p.name = "Liste"; p.author = "Ich";
+        for (int i = 0; i < 3; ++i) { afg::SongEntry e; e.name = "Titel " + std::to_string (i + 1); p.songs.push_back (e); }
+        const auto txt = p.titleList();
+        CHECK (txt.find ("1. Titel 1\n2. Titel 2\n3. Titel 3") != std::string::npos, "Titelliste: nummeriert, ein Titel pro Zeile");
     }
 
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");

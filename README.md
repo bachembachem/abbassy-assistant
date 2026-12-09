@@ -33,7 +33,8 @@ und sagt dir konkret, was du ändern sollst.
   (`Source/Core/Hub.*`) an den Assistant.
 - Der Assistant zeigt im Reiter **Kanäle** alle verbundenen Spuren. Seine Hinweise nennen den Verursacher, zum Beispiel
   "Auf Harmonium: Bell -2,5 dB bei 250 Hz", samt Anteil an der Energie in diesem Bereich.
-- Setzt der Assistant die Messung zurück (Start von vorn, "Neu messen"), setzen sich alle Connectors mit zurück.
+- Setzt der Assistant die Messung zurück ("Neu messen"), setzen sich alle Connectors mit zurück. Sonst misst alles gleitend über die letzten 60 Sekunden.
+- Der Connector gehört ans Ende der Effektkette der Spur, der Assistant ans Ende der Master-Kette.
 
 ## Bauen (macht GitHub automatisch)
 

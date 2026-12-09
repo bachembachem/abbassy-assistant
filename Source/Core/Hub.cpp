@@ -1,7 +1,9 @@
 #include "Hub.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 #if defined(_WIN32)
@@ -18,9 +20,9 @@ namespace afg
 {
 namespace
 {
-constexpr uint32_t kMagic = 0x41424231;   // "ABB1"
-constexpr uint32_t kVersion = 1;
-const char* const kName = "/abbassy_hub_v1";    // macOS erlaubt höchstens 31 Zeichen
+constexpr uint32_t kMagic = 0x41424232;   // "ABB2"
+constexpr uint32_t kVersion = 2;
+const char* const kName = "/abbassy_hub_v2";    // macOS erlaubt höchstens 31 Zeichen
 }
 
 struct Hub::Shared
@@ -33,11 +35,15 @@ struct Hub::Shared
         ChannelInfo data;
     };
 
+    struct Cell { std::atomic<int32_t> binId; std::atomic<uint32_t> packed; };
+
     std::atomic<uint32_t> magic;
     std::atomic<uint32_t> version;
     std::atomic<uint32_t> resetGen;
     std::atomic<int64_t> masterBeatMs;
+    std::atomic<uint8_t> problem[kHubSlots];
     Slot slots[kHubSlots];
+    Cell timeline[kHubSlots][kTlBins];
 };
 
 int64_t Hub::nowMs()
@@ -56,7 +62,7 @@ Hub::Hub()
 {
     mapSize = sizeof (Shared);
 #if defined(_WIN32)
-    HANDLE h = CreateFileMappingA (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD) mapSize, "Local\\abbassy_hub_v1");
+    HANDLE h = CreateFileMappingA (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD) mapSize, "Local\\abbassy_hub_v2");
     if (h == nullptr)
         return;
     void* p = MapViewOfFile (h, FILE_MAP_ALL_ACCESS, 0, 0, mapSize);
@@ -118,7 +124,11 @@ int Hub::claimSlot (uint64_t id)
         {
             s.data.heartbeatMs = now;        // gilt ab jetzt als lebendig, bis die erste Messung kommt
             if (s.id.compare_exchange_strong (cur, id))
+            {
+                for (auto& cell : shared->timeline[i]) cell.binId.store (-1);
+                shared->problem[i].store (0);
                 return i;
+            }
         }
     }
     return -1;
@@ -172,9 +182,63 @@ std::vector<ChannelInfo> Hub::readAll (int64_t maxAgeMs)
         if (! ok || copy.id != s.id.load() || now - copy.heartbeatMs > maxAgeMs)
             continue;
         copy.label[kLabelChars - 1] = 0;
+        copy.slot = i;
         out.push_back (copy);
     }
     return out;
+}
+
+void Hub::writeBin (int slot, uint64_t id, int32_t binId, const float* db)
+{
+    if (shared == nullptr || slot < 0 || slot >= kHubSlots || shared->slots[slot].id.load (std::memory_order_relaxed) != id || binId < 0)
+        return;
+    auto& cell = shared->timeline[slot][binId % kTlBins];
+    uint32_t packed = 0;
+    for (int g = 0; g < kTlGroups; ++g)
+    {
+        const int v = std::clamp ((int) std::lround (db[g]), -100, 27) + 128;
+        packed |= (uint32_t) v << (8 * g);
+    }
+    cell.binId.store (-1, std::memory_order_release);
+    cell.packed.store (packed, std::memory_order_release);
+    cell.binId.store (binId, std::memory_order_release);
+}
+
+std::vector<TimelineBin> Hub::readTimeline (int slot)
+{
+    std::vector<TimelineBin> out;
+    if (shared == nullptr || slot < 0 || slot >= kHubSlots)
+        return out;
+    for (int i = 0; i < kTlBins; ++i)
+    {
+        auto& cell = shared->timeline[slot][i];
+        const int32_t a = cell.binId.load (std::memory_order_acquire);
+        if (a < 0)
+            continue;
+        const uint32_t packed = cell.packed.load (std::memory_order_acquire);
+        if (cell.binId.load (std::memory_order_acquire) != a)
+            continue;
+        TimelineBin t;
+        t.id = a;
+        for (int g = 0; g < kTlGroups; ++g)
+            t.db[g] = (float) ((int) ((packed >> (8 * g)) & 0xffu) - 128);
+        out.push_back (t);
+    }
+    std::sort (out.begin(), out.end(), [] (const TimelineBin& x, const TimelineBin& y) { return x.id < y.id; });
+    return out;
+}
+
+uint8_t Hub::problemOf (int slot) const
+{
+    return (shared != nullptr && slot >= 0 && slot < kHubSlots) ? shared->problem[slot].load (std::memory_order_relaxed) : 0;
+}
+
+void Hub::setProblems (const uint8_t* levels)
+{
+    if (shared == nullptr)
+        return;
+    for (int i = 0; i < kHubSlots; ++i)
+        shared->problem[i].store (levels[i], std::memory_order_relaxed);
 }
 
 void Hub::masterBeat()

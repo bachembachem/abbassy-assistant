@@ -3,6 +3,21 @@
 Schema: **Hauptversion.Neue Funktion.Fehlerkorrektur**, zum Beispiel 1.3.0 (neue Funktion) und 1.3.1 (nur Fehler behoben).
 Jede veröffentlichte Version steht unter *Releases* auf GitHub und bleibt dauerhaft zum Download erhalten.
 
+## 1.4.0
+Wichtig: Beide Plugins (Assistant und Connector) auf 1.4.0 aktualisieren. Ältere Connectors sprechen nicht mit dem neuen Assistant.
+- Messung läuft jetzt gleitend: erste Hinweise nach 25 Sekunden, danach laufend neu berechnet aus den letzten 60 Sekunden. Nichts wird gelöscht. "Von vorn messen beim Start" ist standardmäßig aus. "Neu messen" bleibt.
+- Frequenzbild: dB-Achse, Hz/kHz-Achse bis 30 kHz (über der halben Abtastrate grau), weiche Kurven, flüssige Live-Kurve mit etwa 60 Bildern pro Sekunde.
+- Neue Rollen im Connector: 808, Conga / Bongo, Open Hat, Crash / Ride, Darbuka (getrennt von Dholak), Hall / Delay (Return). Hi-Hat heißt jetzt nur noch Hi-Hat.
+- Connector: Pegel-Regler (-24 bis +12 dB, bei 0 dB bit-genau unverändert) für den Pegel vor dem FL-Fader. Rotes Pulsieren, wenn der Kanal den Mix stört.
+- Hinweise nennen immer den Grund. Kompressor-Hinweise mit Threshold, Ratio, Attack, Release, Knee, Makeup und Parallel-Kompression (Anteil), passend zu Rolle, Spitzenpegel und Tempo.
+- Lernen je Rolle: "Mix als Vorbild aufnehmen" speichert Pegel, Klangfarbe und Dynamik je Rolle im Profil. Danach z. B. "Kick 2 dB lauter", "Snare stärker komprimieren".
+- Ideen & Vorschläge (links unten): Sidechain-Vorschläge (z. B. Kick gegen Bass, Stimme gegen Begleitung) aus dem gleichzeitigen Verlauf der Kanäle, Hall/Delay-Tipps (Pegel, Hoch-/Tiefpass, Zeitwerte nach Tempo).
+- Protokoll (Knopf neben "Mix: nächste Schritte"): Erledigt und "Nicht mein Stil" mit Uhrzeit, Rückgängig bringt den Hinweis zurück. Wird im Projekt gespeichert.
+- Kanäle-Reiter scrollt bei vielen Kanälen. "Summe" heißt jetzt "MASTER".
+- Profile: Knopf "Titelliste" (Zwischenablage oder .txt-Datei), Rollen-Werte werden mit dem Profil geteilt (weiterhin nur Messwerte, kein Audio).
+- Hilfe-Knopf (?) erklärt, wo die Plugins hingehören (Connector ans Ende der Kette), Setze/Zu und den Pegel-Regler.
+- Layout: mehr Platz bei "Stil-Profil" und "Klingen wie", feste Schriftgröße der Knöpfe, größeres Fenster.
+
 ## 1.3.0
 - Abbassy Connector: neue Rollen Kick, Snare / Clap, Hi-Hat / Becken, Toms, Dholak / Darbuka, Dhol, Daira / Riq, Tambourine / Shaker. Das Rollenmenü ist in Gruppen sortiert.
 - Versionsnummer wird in beiden Plugins angezeigt.

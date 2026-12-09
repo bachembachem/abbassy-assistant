@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Advisor.h"
+#include "Dsp.h"
 #include "Hub.h"
 #include "ProfileStore.h"
 #include "ReferenceLoader.h"
@@ -43,10 +44,29 @@ public:
 
     //==============================================================================
     // Messung des eigenen Mixes
-    afg::Snapshot getSnapshot() const;
+    afg::Snapshot getSnapshot() const;            // gleitender Durchschnitt der letzten 60 s (für die Hinweise)
+    afg::Snapshot getLongSnapshot() const;        // ganzer Song seit "Neu messen" (für "Mix als Vorbild aufnehmen")
+    std::atomic<double> hostBpm { 0.0 };
+    afg::LiveTap liveTap;                          // für die flüssige Spektrumanzeige
+    double sampleRate() const { return hostSampleRate.load(); }
     void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); }   // setzt auch alle Connectors zurück
     std::vector<afg::ChannelInfo> getChannels() const { return afg::Hub::get().readAll(); }
-    std::atomic<bool> autoReset { true };       // beim Start der Wiedergabe von vorn messen
+    std::atomic<bool> autoReset { false };      // beim Start der Wiedergabe von vorn messen (aus: die Messung läuft gleitend weiter)
+
+    // Protokoll der erledigten Schritte und der Schritte, die nicht zu deinem Stil passen (wird im Projekt gespeichert)
+    struct LogEntry
+    {
+        juce::int64 timeMs = 0;
+        juce::String id, track, action;
+        int type = 0;                 // 0 = Erledigt, 1 = Nicht mein Stil
+        int bandLo = -1, bandHi = -1; // für das Rückgängigmachen des Lerneffekts
+        float boost = 0.0f;           // wie stark die Toleranz angehoben wurde
+        juce::String profile;
+    };
+    std::vector<LogEntry> getLog() const;
+    void addLog (const LogEntry& e);
+    bool removeLog (const juce::String& id, LogEntry* removed = nullptr);
+    bool isLogged (const juce::String& id) const;
 
     // Referenz-Player (A = eigener Mix, B = Referenzsong)
     void loadReferenceAsync (const juce::File& file);
@@ -99,8 +119,10 @@ private:
     std::atomic<bool> resetRequested { false };
     std::atomic<double> hostSampleRate { 0.0 };
     mutable juce::SpinLock snapLock;
-    afg::Snapshot published;
+    afg::Snapshot published, publishedLong;
     bool wasPlaying = false;
+    mutable juce::CriticalSection logLock;
+    std::vector<LogEntry> log;
 
     // Referenz
     juce::ThreadPool pool { 1 };

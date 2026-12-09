@@ -15,6 +15,9 @@ inline juce::Font font (float height, bool bold = false)
 class AbbassyLook : public juce::LookAndFeel_V4
 {
 public:
+    // feste Schriftgröße für alle Knöpfe (kein Schrumpfen je nach Platz)
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return font (12.5f); }
+
     AbbassyLook()
     {
         setColour (juce::ComboBox::backgroundColourId, field);

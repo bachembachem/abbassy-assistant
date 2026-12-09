@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "Analyzer.h"
+#include "Dsp.h"
 #include "Hub.h"
 #include "Roles.h"
 
@@ -43,6 +44,7 @@ public:
     // Einstellungen (Message-Thread schreibt, Analyse-Thread liest)
     std::atomic<int> role { 0 };
     std::atomic<int> level { 0 };               // 0 = Spur, 1 = Gruppe
+    std::atomic<float> trimDb { 0.0f };         // Pegel-Regler (der FL-Fader sitzt hinter den Plugins). 0 dB = unverändert
     juce::String getLabel() const;               // eigener Name, sonst Spurname vom Host
     void setLabel (const juce::String& s);
     juce::String hostTrackName() const;
@@ -52,6 +54,7 @@ public:
     bool hubAvailable() const { return afg::Hub::get().available(); }
     bool assistantPresent() const;
     int slotIndex() const { return slot.load(); }
+    int problemLevel() const { return afg::Hub::get().problemOf (slot.load()); }   // 0 = alles gut
     void resetAnalysis() { resetRequested = true; }
 
 private:
@@ -67,7 +70,11 @@ private:
     std::atomic<double> hostSampleRate { 0.0 };
     mutable juce::SpinLock snapLock;
     afg::Snapshot published;
+    afg::Snapshot publishedLong;
     bool wasPlaying = false;
+    afg::BandEnvelope envelope;
+    bool envelopeRunning = false;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> trimGain { 1.0f };
 
     mutable juce::CriticalSection labelLock;
     juce::String label, trackName;

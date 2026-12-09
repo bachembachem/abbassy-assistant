@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <set>
@@ -16,17 +17,21 @@
 class SpectrumView : public juce::Component
 {
 public:
-    void setData (const afg::Target& t, const afg::Report& r, const afg::Snapshot& s)
+    void setData (const afg::Target& t, const afg::Report& r, const afg::Snapshot& s, double sampleRate)
     {
-        target = t; report = r; snap = s;
-        repaint();
+        target = t; report = r; snap = s; nyquist = sampleRate > 0.0 ? 0.5 * sampleRate : 24000.0;
     }
+    // Live-Kurve (kPoints Werte, bereits geglättet) oder leer
+    void setLive (const std::vector<float>& points, bool active) { live = points; liveActive = active; }
     void paint (juce::Graphics& g) override;
 
 private:
     afg::Target target;
     afg::Report report;
     afg::Snapshot snap;
+    std::vector<float> live;
+    bool liveActive = false;
+    double nyquist = 24000.0;
 };
 
 //==============================================================================
@@ -45,21 +50,42 @@ private:
 };
 
 //==============================================================================
-// Übersicht der Kanäle, die per Abbassy Connector gemeldet werden
-class ChannelView : public juce::Component
+// Übersicht der Kanäle, die per Abbassy Connector gemeldet werden (scrollbar, störende Kanäle pulsieren rot)
+class ChannelContent : public juce::Component
 {
 public:
-    void setData (const std::vector<afg::ChannelInfo>& c, const afg::Snapshot& master, bool hubOk)
+    static constexpr int kRowH = 46;
+    void setData (const std::vector<afg::ChannelInfo>& c, const std::array<uint8_t, afg::kHubSlots>& p,
+                  const std::array<std::string, afg::kHubSlots>& t)
     {
-        channels = c; mix = master; hub = hubOk;
-        repaint();
+        channels = c; problem = p; problemTool = t;
+        std::sort (channels.begin(), channels.end(), [] (const afg::ChannelInfo& a, const afg::ChannelInfo& b) { return a.lufs > b.lufs; });
     }
+    int neededHeight() const { return (int) channels.size() * kRowH + 4; }
+    bool anyProblem() const { for (auto& c : channels) if (c.slot >= 0 && problem[(size_t) c.slot] > 0) return true; return false; }
     void paint (juce::Graphics& g) override;
 
 private:
     std::vector<afg::ChannelInfo> channels;
-    afg::Snapshot mix;
+    std::array<uint8_t, afg::kHubSlots> problem {};
+    std::array<std::string, afg::kHubSlots> problemTool;
+};
+
+class ChannelView : public juce::Component
+{
+public:
+    ChannelView();
+    void setData (const std::vector<afg::ChannelInfo>& c, const afg::Snapshot& master, bool hubOk,
+                  const std::array<uint8_t, afg::kHubSlots>& problems, const std::array<std::string, afg::kHubSlots>& tools);
+    void animate();      // für das sanfte Pulsieren
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    size_t count = 0;
     bool hub = true;
+    juce::Viewport viewport;
+    ChannelContent content;
 };
 
 //==============================================================================
@@ -78,6 +104,30 @@ private:
     void buildLayout (float width);
     juce::TextLayout layout;
     juce::TextButton doneButton { "Erledigt" }, rejectButton { "Nicht mein Stil" };
+};
+
+//==============================================================================
+// Protokoll: erledigte Schritte und "Nicht mein Stil", jeweils mit "Rückgängig"
+class ProtocolView : public juce::Component
+{
+public:
+    explicit ProtocolView (AbbassyProcessor& p) : proc (p) {}
+    void refreshList() { entries = proc.getLog(); std::reverse (entries.begin(), entries.end()); repaint(); }
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        scroll = juce::jlimit (0, std::max (0, (int) entries.size() * kRow - getHeight() + 60), scroll - (int) (w.deltaY * 160.0f));
+        repaint();
+    }
+    std::function<void (const AbbassyProcessor::LogEntry&)> onUndo;
+    std::function<void()> onClose;
+
+private:
+    static constexpr int kRow = 74;
+    AbbassyProcessor& proc;
+    std::vector<AbbassyProcessor::LogEntry> entries;
+    int scroll = 0;
 };
 
 class AdviceList : public juce::Component
@@ -164,6 +214,13 @@ private:
     void addSongFiles (const juce::Array<juce::File>& files);
     void addCurrentMix();
     void learnReject (const afg::Advice& a);
+    void markDone (const afg::Advice& a);
+    void undoLog (const AbbassyProcessor::LogEntry& e);
+    void showHelp (bool show);
+    void showProtocol (bool show);
+    void titleListMenu();
+    void updateLive();
+    void layoutCombos();
     int currentProfileIndex() const { return proc.selectedProfileIndex(); }
     void profileChanged();
     void editProfileInfo();
@@ -176,11 +233,14 @@ private:
     afg::Snapshot snap;
     afg::Target target;
     afg::Report report;
-    std::set<std::string> dismissed;
-    double lastDuration = 0.0;
+    afg::LiveSpectrum liveSpec;
+    std::vector<float> liveRaw, liveDisp, liveSamples;
+    bool liveActive = false;
+    std::array<uint8_t, afg::kHubSlots> problemLv {};
+    std::array<std::string, afg::kHubSlots> problemTool;
     juce::String toast;
     double toastUntil = 0.0;
-    int ticks = 0;
+    int ticks = 0, frameCount = 0;
 
     // Kopfzeile
     juce::TextButton tabButtons[4];
@@ -194,7 +254,10 @@ private:
     juce::ToggleButton autoResetButton { "Beim Start von vorn messen" };
 
     // Rechts
-    AdviceList adviceList;
+    AdviceList adviceList, ideaList;
+    ProtocolView protocolView { proc };
+    juce::TextEditor helpView;
+    juce::TextButton helpButton { "?" }, protocolButton { "Protokoll" }, helpCloseButton { "Close" };
     juce::TextButton addMixButton { "Song ins Profil aufnehmen" };
 
     // Links: Referenz-Player
@@ -217,9 +280,9 @@ private:
                      infoProfileButton { "Info bearbeiten" }, mergeProfileButton { "Zusammenf\u00fchren" };
     juce::TextButton addSongsButton { "Songs hinzufuegen..." }, removeSongButton { "Entfernen" },
                      listenSongButton { "Als B-Referenz laden" }, addMixButton2 { "Aktuellen Mix aufnehmen" },
-                     resetLearnedButton { "Gelerntes zuruecksetzen" };
+                     resetLearnedButton { "Gelerntes zuruecksetzen" }, titlesButton { "Titelliste" };
 
-    juce::Rectangle<int> leftArea, centerArea, rightArea, headerArea;
+    juce::Rectangle<int> leftArea, centerArea, rightArea, headerArea, ideaArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AbbassyEditor)
 };

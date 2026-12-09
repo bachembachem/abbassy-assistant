@@ -23,6 +23,19 @@ static void pump (int ms)
         juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
 }
 
+struct TestHead : public juce::AudioPlayHead
+{
+    double t = 0.0;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setIsPlaying (true);
+        p.setTimeInSeconds (t);
+        p.setBpm (120.0);
+        return p;
+    }
+};
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -34,10 +47,13 @@ int main (int argc, char** argv)
     ConnectorProcessor proc;
     proc.setPlayConfigDetails (2, 2, fs, 512);
     proc.prepareToPlay (fs, 512);
-    proc.role = 6;                       // Harmonium
+    proc.role = afg::RoleHarmonium;
+    proc.trimDb = 0.0f;
     proc.setLabel ("Lead-Harmonium");
     check (proc.hubAvailable(), "gemeinsamer Speicher verfügbar");
 
+    TestHead head;
+    proc.setPlayHead (&head);
     juce::MidiBuffer midi;
     juce::AudioBuffer<float> blk (2, 512);
     double maxDiff = 0.0;
@@ -52,6 +68,7 @@ int main (int argc, char** argv)
             blk.setSample (1, i, v);
         }
         juce::AudioBuffer<float> copy (blk);
+        head.t = pos / fs;
         proc.processBlock (blk, midi);
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < 512; ++i)
@@ -71,6 +88,52 @@ int main (int argc, char** argv)
         if (std::string (c.label) == "Lead-Harmonium" && c.role == 6 && c.valid)
             seen = true;
     check (seen, "Hub enthält den Kanal mit Rolle und Namen");
+
+    // Verlauf der Frequenzgruppen im gemeinsamen Speicher (250-Hz-Ton: Gruppe 1, 112 bis 450 Hz)
+    {
+        const auto tl = afg::Hub::get().readTimeline (proc.slotIndex());
+        check (tl.size() > 200, "Verlauf im Hub: " + juce::String ((int) tl.size()) + " Abschnitte");
+        if (! tl.empty())
+        {
+            const auto& b = tl[tl.size() / 2];
+            check (b.db[1] > b.db[3] + 20.0f && b.db[1] > b.db[0] + 10.0f, "Verlauf: 250 Hz liegt in der Gruppe untere Mitten");
+            check (std::fabs (tl.back().id - (int) ((total / fs) / afg::kTlBinSec)) < 40, "Verlauf ist an die Song-Position gebunden");
+        }
+    }
+
+    // Pegel-Regler: bei 0 dB unverändert, bei +6 dB doppelt so laut
+    {
+        proc.trimDb = 6.0f;
+        juce::AudioBuffer<float> t (2, 512), orig (2, 512);
+        for (int k = 0; k < 12; ++k)
+        {
+            for (int i = 0; i < 512; ++i) { t.setSample (0, i, 0.1f); t.setSample (1, i, 0.1f); }
+            orig = t;
+            proc.processBlock (t, midi);
+        }
+        check (std::fabs (t.getSample (0, 511) / orig.getSample (0, 511) - 1.9953f) < 0.01f, "Pegel +6 dB: Faktor 2");
+        proc.trimDb = 0.0f;
+        double d = 0.0;
+        for (int k = 0; k < 14; ++k)
+        {
+            for (int i = 0; i < 512; ++i) { t.setSample (0, i, 0.1f); t.setSample (1, i, 0.1f); }
+            orig = t;
+            proc.processBlock (t, midi);
+            if (k < 6) continue;      // Der Regler gleitet in etwa 30 ms
+            for (int i = 0; i < 512; ++i) d = std::max (d, (double) std::fabs (t.getSample (0, i) - orig.getSample (0, i)));
+        }
+        check (d == 0.0, "Pegel 0 dB: Signal bleibt Bit für Bit gleich");
+    }
+
+    // Problem-Markierung vom Assistant
+    {
+        uint8_t lv[afg::kHubSlots] {};
+        lv[proc.slotIndex()] = 200;
+        afg::Hub::get().setProblems (lv);
+        check (proc.problemLevel() == 200, "Problem-Markierung kommt im Connector an");
+        lv[proc.slotIndex()] = 0;
+        afg::Hub::get().setProblems (lv);
+    }
 
     // Zustand speichern und laden
     juce::MemoryBlock mb;
@@ -107,6 +170,7 @@ int main (int argc, char** argv)
     }
 
     ed.reset();
+    proc.setPlayHead (nullptr);
     std::printf ("\n%s (%d Fehler)\n", fails == 0 ? "CONNECTOR-TEST BESTANDEN" : "CONNECTOR-TEST FEHLGESCHLAGEN", fails);
     return fails == 0 ? 0 : 1;
 }

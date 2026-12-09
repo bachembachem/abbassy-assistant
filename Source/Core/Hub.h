@@ -8,11 +8,13 @@
 #include <vector>
 
 #include "Analyzer.h"
+#include "Dsp.h"
 
 namespace afg
 {
 constexpr int kHubSlots = 48;
 constexpr int kLabelChars = 40;
+constexpr int kTlBins = 512;            // 25,6 s Verlauf je Kanal
 
 struct ChannelInfo
 {
@@ -21,14 +23,34 @@ struct ChannelInfo
     int32_t level = 0;          // 0 = Spur, 1 = Gruppe
     char label[kLabelChars] {};
     int32_t valid = 0;
+    int32_t slot = -1;          // wird beim Lesen gesetzt
+    // Gleitendes Fenster (letzte ~60 s): damit werden die Hinweise berechnet
     float durationSec = 0.0f;
     float lufs = -70.0f;
     float truePeakDb = -100.0f;
+    float lra = 0.0f;
     float widthPct = 0.0f;
     float lowWidthPct = 0.0f;
-    BandArray bandDb = makeBandArray (kDbFloor);    // Langzeit-Energie je Band (wie Snapshot::bandDb)
+    BandArray bandDb = makeBandArray (kDbFloor);
+    // Ganzer Song seit dem Zurücksetzen: damit werden Profile ("Mix als Vorbild") aufgenommen
+    float durationLong = 0.0f;
+    float lufsLong = -70.0f;
+    float truePeakLong = -100.0f;
+    float lraLong = 0.0f;
+    BandArray bandDbLong = makeBandArray (kDbFloor);
     BandArray liveDb = makeBandArray (kDbFloor);    // für die Anzeige
+    float trimDb = 0.0f;        // Pegel-Regler des Connectors
     int64_t heartbeatMs = 0;
+
+    float plr() const { return truePeakDb - lufs; }
+    float plrLong() const { return truePeakLong - lufsLong; }
+};
+
+// Ein 50-ms-Abschnitt des Frequenzgruppen-Verlaufs
+struct TimelineBin
+{
+    int32_t id = -1;
+    float db[kTlGroups] {};
 };
 
 class Hub
@@ -42,9 +64,13 @@ public:
     int claimSlot (uint64_t id);                         // -1, wenn kein Platz oder kein Speicher
     void publish (int slot, const ChannelInfo& info);    // info.id muss zum Platz passen
     void release (int slot, uint64_t id);
+    void writeBin (int slot, uint64_t id, int32_t binId, const float* dbGroups);   // auch vom Audio-Thread nutzbar
+    uint8_t problemOf (int slot) const;                  // 0 = alles gut, 1..255 = stört den Mix (Stärke)
 
     // Assistant
     std::vector<ChannelInfo> readAll (int64_t maxAgeMs = 2500);
+    std::vector<TimelineBin> readTimeline (int slot);    // nach Abschnitt-Nummer sortiert
+    void setProblems (const uint8_t* levels);            // kHubSlots Werte, schreibt der Assistant
     void masterBeat();
     int64_t lastMasterBeat() const;
     void bumpReset();
