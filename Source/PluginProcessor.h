@@ -53,6 +53,8 @@ public:
     void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); }   // setzt auch alle Connectors zurück
     std::vector<afg::ChannelInfo> getChannels() const { return afg::Hub::get().readAll(); }
     std::atomic<bool> showTarget { true }, showMine { true }, showLive { true };   // Kurven im Frequenzbild
+    std::atomic<int> layoutLeftW { 262 }, layoutRightW { 336 };   // Breite der Seitenbereiche (verschiebbar)
+    std::atomic<float> layoutIdeaFrac { 0.34f };
     std::atomic<bool> freezeAdvice { false };     // Vorschläge einfrieren
     std::atomic<bool> autoReset { false };      // beim Start der Wiedergabe von vorn messen (aus: die Messung läuft gleitend weiter)
 

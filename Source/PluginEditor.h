@@ -104,6 +104,37 @@ private:
 };
 
 //==============================================================================
+// Dünne Trennlinie zum Ziehen (verändert die Größe der Bereiche daneben)
+class Splitter : public juce::Component
+{
+public:
+    explicit Splitter (bool isVertical) : vertical (isVertical)
+    {
+        setMouseCursor (isVertical ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const bool hot = isMouseOverOrDragging();
+        g.setColour (juce::Colour (0xffe8a94a).withAlpha (hot ? 0.9f : 0.0f));
+        if (vertical) g.fillRect (getWidth() / 2 - 1, 0, 2, getHeight());
+        else          g.fillRect (0, getHeight() / 2 - 1, getWidth(), 2);
+    }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseDown (const juce::MouseEvent&) override { if (onStart) onStart(); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (onDrag) onDrag (vertical ? e.getDistanceFromDragStartX() : e.getDistanceFromDragStartY());
+    }
+    void mouseUp (const juce::MouseEvent&) override { repaint(); if (onEnd) onEnd(); }
+    std::function<void()> onStart, onEnd;
+    std::function<void (int)> onDrag;   // Abstand seit Beginn des Ziehens in Pixeln
+
+private:
+    bool vertical;
+};
+
+//==============================================================================
 class AdviceCard : public juce::Component
 {
 public:
@@ -270,6 +301,10 @@ private:
     ChannelView channelView;
     std::vector<afg::ChannelInfo> channels;
     juce::TextButton resetButton { "Neu messen" };
+    Splitter splitLeft { true }, splitRight { true }, splitIdeas { false };
+    int leftW = 262, rightW = 336;      // Breite der Seitenbereiche
+    float ideaFrac = 0.34f;             // Anteil der Ideen-Liste an der rechten Spalte
+    int dragStartValue = 0;
     juce::ToggleButton freezeButton { "Vorschläge einfrieren" };
 
     // Ruhige Vorschläge: erscheinen erst, wenn sie ein paar Sekunden stabil da waren, und bleiben stehen

@@ -167,11 +167,12 @@ CompSettings compressorFor (int role, float peakDb, float reductionDb, float bpm
 
 std::string describe (const CompSettings& c)
 {
+    // Drei kurze Zeilen, damit nichts mitten in einem Wert umbricht
     std::string s = "Threshold " + fmt (c.thresholdDb, 1) + " dB  ·  Ratio " + fmt (c.ratio, c.ratio == std::floor (c.ratio) ? 0 : 1)
-                  + ":1  ·  Attack " + fmt (c.attackMs, 0) + " ms  ·  Release " + fmt (c.releaseMs, 0) + " ms  ·  Knee "
+                  + ":1  ·  Attack " + fmt (c.attackMs, 0) + " ms\nRelease " + fmt (c.releaseMs, 0) + " ms  ·  Knee "
                   + fmt (c.kneeDb, 0) + " dB  ·  Makeup " + signedFmt (c.makeupDb, 1) + " dB";
     if (c.parallel)
-        s += "  ·  Anteil " + fmt (c.mixPct, 0) + " % (Mix-Regler des Kompressors oder Send)";
+        s += "\nAnteil " + fmt (c.mixPct, 0) + " %  (Mix-Regler)";
     return s;
 }
 
@@ -334,12 +335,16 @@ void adviseRoles (Report& rep, const Snapshot& master, const std::vector<Channel
                 v.severity = diff * 2.5f;
                 v.action = std::string (parallel ? "Parallel komprimieren: " : "Komprimieren: ") + a.name;
                 v.detail = describe (cs);
-                v.why = "Spitze minus Lautheit (PLR) von " + a.name + ": " + fmt (plr, 1) + " dB, "
-                      + (learned ? "in deinen " + std::to_string (stat->count) + " Vorbild-Mixen typisch " : "typischer Standardwert (noch nichts gelernt) ")
-                      + fmt (target, 1) + " dB. Die lautesten Spitzen (" + fmt (a.tp, 1) + " dBTP) sollen um etwa " + fmt (g, 1)
-                      + " dB sinken. Threshold = Spitze − Reduktion × Ratio/(Ratio−1). Attack und Release passen zu " + tempo + ". "
-                      + (parallel ? "Parallel erhalten die Anschläge ihren Punch, und Körper und Sustain werden angehoben."
-                                  : "Makeup ungefähr die Hälfte der Reduktion, danach Lautheit mit dem Pegel-Regler nachprüfen.");
+                v.why = "Die Spitzen von " + a.name + " ragen " + fmt (plr, 1) + " dB über die durchschnittliche Lautstärke heraus ("
+                      + (learned ? "bei deinen Vorbild-Mixen etwa " : "üblich sind etwa ") + fmt (target, 1) + " dB). "
+                      + "Das heißt: Einzelne Anschläge sind deutlich lauter als der Rest. Der Klang wirkt dadurch unruhig und lässt wenig Platz für andere Instrumente. "
+                      + "Der Kompressor soll die lautesten Spitzen (aktuell " + fmt (a.tp, 1) + " dBTP) um etwa " + fmt (g, 1) + " dB senken. "
+                      + "Der Threshold, also die Schwelle, ist so berechnet, dass genau diese Spitzen erwischt werden und leisere Stellen unberührt bleiben. "
+                      + "Die Ratio bestimmt, wie stark das Signal über der Schwelle gebremst wird. "
+                      + "Attack und Release passen zu " + tempo + ", damit der Kompressor im Takt arbeitet. "
+                      + (parallel ? "Parallel bedeutet: Du mischst eine stark komprimierte Kopie zum Original dazu. So bleiben die Anschläge knackig, und Körper und Sustain werden lauter. "
+                                  : "Das Makeup hebt die Lautstärke danach wieder an, etwa um die Hälfte der Reduktion. Prüfe danach die Lautheit mit dem Pegel-Regler. ")
+                      + "Höre danach gegen: Wirkt es flacher, als du es magst, nimm die Reduktion zurück, also Threshold höher oder Ratio kleiner.";
                 rep.advice.push_back (v);
             }
             else if (learned && diff < -3.0f)
@@ -351,8 +356,11 @@ void adviseRoles (Report& rep, const Snapshot& master, const std::vector<Channel
                 v.severity = -diff * 1.5f;
                 v.action = a.name + " weniger stark komprimieren";
                 v.detail = "Threshold etwa " + fmt (std::min (6.0f, -diff), 1) + " dB höher oder Ratio kleiner, Attack etwas länger";
-                v.why = "Spitze minus Lautheit (PLR) von " + a.name + ": " + fmt (plr, 1) + " dB, in deinen " + std::to_string (stat->count)
-                      + " Vorbild-Mixen typisch " + fmt (target, 1) + " dB. Dieser Kanal ist platter, also stärker komprimiert, als du es sonst magst.";
+                v.why = a.name + " ist platter als in deinen Vorbild-Mixen: Die Spitzen ragen nur " + fmt (plr, 1) + " dB heraus, bei dir sind es sonst etwa "
+                      + fmt (target, 1) + " dB (aus " + std::to_string (stat->count) + " Mixen). "
+                      + "Das heißt, der Kanal ist stärker komprimiert, als du es sonst magst, und verliert dadurch Lebendigkeit und Anschlag. "
+                      + "Hebe den Threshold etwas an oder senke die Ratio, dann kommen die Spitzen wieder durch. "
+                      + "Ein längerer Attack lässt zusätzlich den Anschlag des Instruments durch. Höre gegen, bis es wieder so lebendig klingt wie in deinen Referenzen.";
                 rep.advice.push_back (v);
             }
         }

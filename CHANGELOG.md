@@ -3,6 +3,11 @@
 Schema: **Hauptversion.Neue Funktion.Fehlerkorrektur**, zum Beispiel 1.3.0 (neue Funktion) und 1.3.1 (nur Fehler behoben).
 Jede veröffentlichte Version steht unter *Releases* auf GitHub und bleibt dauerhaft zum Download erhalten.
 
+## 1.7.0
+- Bereiche verschiebbar: Trennlinien zwischen Referenz-Player und Frequenzbild, zwischen Frequenzbild und Schritten, und zwischen "Nächste Schritte" und "Ideen & Vorschläge" (die Ideen stehen jetzt rechts unter den Schritten). Die Größen werden im Projekt gespeichert.
+- Kompressor-Einstellungen stehen in drei kurzen Zeilen, nichts bricht mehr mitten im Wert um.
+- Begründungen: kurzer Satz auf der Karte ("Die Spitzen von Rubab ragen 17,4 dB heraus, üblich sind etwa 12 dB"), die ausführliche Erklärung mit allen Werten steht hinter dem (i). Der Begriff "Spitze minus Lautheit" ist aus den Hinweisen raus.
+
 ## 1.6.0
 - Frequenzbild: Zielbereich, Dein Mix und Jetzt (live) lassen sich per Klick auf die Legende ein- und ausschalten (wird im Projekt gespeichert). Das Live-Spektrum bewegt sich ruhiger.
 - Ruhige Vorschläge: erscheinen erst nach etwa 12 Sekunden stabiler Messung, bleiben danach stehen und behalten ihre Reihenfolge. Zahlen in einer Karte werden höchstens alle 30 Sekunden aktualisiert. Neuer Schalter "Vorschläge einfrieren".

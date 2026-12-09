@@ -809,6 +809,24 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     };
     addAndMakeVisible (resetButton);
     resetButton.onClick = [this] { proc.resetAnalysis(); held.clear(); frozenOutput.clear(); };
+    for (auto* s : { &splitLeft, &splitRight, &splitIdeas })
+        addAndMakeVisible (s);
+    leftW = proc.layoutLeftW.load();
+    rightW = proc.layoutRightW.load();
+    ideaFrac = proc.layoutIdeaFrac.load();
+    splitLeft.onStart = [this] { dragStartValue = leftW; };
+    splitLeft.onDrag = [this] (int d) { leftW = dragStartValue + d; resized(); repaint(); };
+    splitRight.onStart = [this] { dragStartValue = rightW; };
+    splitRight.onDrag = [this] (int d) { rightW = dragStartValue - d; resized(); repaint(); };
+    splitIdeas.onStart = [this] { dragStartValue = ideaList.getHeight(); };
+    splitIdeas.onDrag = [this] (int d)
+    {
+        const int total = adviceList.getHeight() + ideaList.getHeight();
+        if (total > 0) ideaFrac = (float) (dragStartValue - d) / (float) total;
+        resized(); repaint();
+    };
+    for (auto* s : { &splitLeft, &splitRight, &splitIdeas })
+        s->onEnd = [this] { proc.layoutLeftW = leftW; proc.layoutRightW = rightW; proc.layoutIdeaFrac = ideaFrac; };
     addAndMakeVisible (freezeButton);
     freezeButton.setButtonText (juce::String::fromUTF8 ("Vorschläge einfrieren"));
     freezeButton.setTooltip (juce::String::fromUTF8 ("Hält die Vorschläge an, damit sie nicht mehr wechseln."));
@@ -1147,7 +1165,7 @@ void AbbassyEditor::updateTabVisibility()
     const bool channelsTab = proc.activeTab == ChannelTab;
     spectrum.setVisible (! profile && ! channelsTab);
     channelView.setVisible (channelsTab);
-    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &splitIdeas, &protocolButton, &addMixButton,
                                                               &loadRefButton, &positionBar, &abA, &abB, &playButton, &loopButton,
                                                               &matchButton, &trimSlider })
         c->setVisible (! profile);
@@ -1931,7 +1949,7 @@ void AbbassyEditor::paint (juce::Graphics& g)
         if (! ideaArea.isEmpty())
         {
             g.setColour (line);
-            g.drawHorizontalLine (ideaArea.getY() - 2, (float) leftArea.getX() + 14.0f, (float) leftArea.getRight() - 14.0f);
+            g.drawHorizontalLine (ideaArea.getY() - 5, (float) ideaArea.getX(), (float) ideaArea.getRight());
             drawPanelTitle (g, juce::Rectangle<int> (ideaArea.getX(), ideaArea.getY(), ideaArea.getWidth(), 22), juce::String::fromUTF8 ("IDEEN & VORSCHLÄGE"));
         }
         g.setColour (dim);
@@ -2081,8 +2099,10 @@ void AbbassyEditor::resized()
 {
     auto r = getLocalBounds();
     headerArea = r.removeFromTop (64);
-    leftArea = r.removeFromLeft (262);
-    rightArea = r.removeFromRight (336);
+    leftW = juce::jlimit (220, 420, leftW);
+    rightW = juce::jlimit (280, 560, rightW);
+    leftArea = r.removeFromLeft (leftW);
+    rightArea = r.removeFromRight (rightW);
     centerArea = r;
 
     // Kopfzeile
@@ -2137,9 +2157,6 @@ void AbbassyEditor::resized()
         autoResetButton.setBounds (a.removeFromTop (24));
         a.removeFromTop (2);
         freezeButton.setBounds (a.removeFromTop (24));
-        a.removeFromTop (8);
-        ideaArea = a;
-        ideaList.setBounds (a.withTrimmedTop (22));
     }
 
     // Mitte (Mix / Master)
@@ -2165,9 +2182,22 @@ void AbbassyEditor::resized()
         c.removeFromBottom (12);
         addMixButton.setBounds (c.removeFromBottom (36).withTrimmedTop (0));
         c.removeFromBottom (10);
-        adviceList.setBounds (c);
         protocolView.setBounds (c.withTrimmedBottom (-46).withTrimmedTop (0));
+        // oben "Nächste Schritte", unten "Ideen & Vorschläge", dazwischen eine Trennlinie zum Ziehen
+        const int minPart = 90;
+        ideaFrac = juce::jlimit (0.15f, 0.7f, ideaFrac);
+        int ideaH = juce::jlimit (minPart, std::max (minPart, c.getHeight() - minPart - 30), (int) (c.getHeight() * ideaFrac));
+        auto ideasBlock = c.removeFromBottom (ideaH + 22);      // Titel + Liste
+        auto splitRow = c.removeFromBottom (10);
+        adviceList.setBounds (c);
+        splitIdeas.setBounds (splitRow);
+        ideaArea = ideasBlock;
+        ideaList.setBounds (ideasBlock.withTrimmedTop (22));
     }
+
+    // Trennlinien zwischen den Bereichen
+    splitLeft.setBounds (leftArea.getRight() - 3, headerArea.getBottom(), 7, getHeight() - headerArea.getBottom());
+    splitRight.setBounds (rightArea.getX() - 3, headerArea.getBottom(), 7, getHeight() - headerArea.getBottom());
 
     // Profil-Reiter
     {

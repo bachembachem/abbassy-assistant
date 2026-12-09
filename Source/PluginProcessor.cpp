@@ -422,6 +422,9 @@ void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("showMine", showMine.load());
     xml.setAttribute ("showLive", showLive.load());
     xml.setAttribute ("freezeAdvice", freezeAdvice.load());
+    xml.setAttribute ("layoutLeftW", layoutLeftW.load());
+    xml.setAttribute ("layoutRightW", layoutRightW.load());
+    xml.setAttribute ("layoutIdeaFrac", (double) layoutIdeaFrac.load());
     xml.setAttribute ("match", matchLoudness.load());
     xml.setAttribute ("trim", (double) refTrimDb.load());
     xml.setAttribute ("loop", refLoop.load());
@@ -466,6 +469,9 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
     showMine = xml->getBoolAttribute ("showMine", true);
     showLive = xml->getBoolAttribute ("showLive", true);
     freezeAdvice = xml->getBoolAttribute ("freezeAdvice", false);
+    layoutLeftW = xml->getIntAttribute ("layoutLeftW", 262);
+    layoutRightW = xml->getIntAttribute ("layoutRightW", 336);
+    layoutIdeaFrac = (float) xml->getDoubleAttribute ("layoutIdeaFrac", 0.34);
     autoReset = xml->getIntAttribute ("stateVersion", 1) >= 2 ? xml->getBoolAttribute ("autoReset", false) : false;
     matchLoudness = xml->getBoolAttribute ("match", true);
     refTrimDb = (float) xml->getDoubleAttribute ("trim", 0.0);
