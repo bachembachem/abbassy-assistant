@@ -11,8 +11,16 @@ ConnectorEditor::ConnectorEditor (ConnectorProcessor& p) : juce::AudioProcessorE
     setLookAndFeel (&look);
     setSize (460, 330);
 
-    for (int i = 0; i < afg::kNumRoles; ++i)
-        roleBox.addItem (juce::String::fromUTF8 (afg::roleName (i)), i + 1);
+    {
+        int numGroups = 0;
+        const auto* groups = afg::roleGroups (numGroups);
+        for (int g = 0; g < numGroups; ++g)
+        {
+            roleBox.addSectionHeading (juce::String::fromUTF8 (groups[g].title));
+            for (int k = 0; k < groups[g].count; ++k)
+                roleBox.addItem (juce::String::fromUTF8 (afg::roleName (groups[g].roles[k])), groups[g].roles[k] + 1);
+        }
+    }
     roleBox.setSelectedId (proc.role.load() + 1, juce::dontSendNotification);
     roleBox.onChange = [this] { proc.role = roleBox.getSelectedId() - 1; };
     addAndMakeVisible (roleBox);
