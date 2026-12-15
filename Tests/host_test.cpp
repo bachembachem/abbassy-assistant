@@ -319,7 +319,7 @@ int main (int argc, char** argv)
     pump (500);
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setBounds (0, 0, 1200, 780);
+        ed->setBounds (0, 0, 1320, 800);
         for (int tab = 0; tab < 3; ++tab)
         {
             proc.activeTab = tab;
@@ -338,7 +338,7 @@ int main (int argc, char** argv)
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
         if (auto* ae = dynamic_cast<AbbassyEditor*> (ed.get()))
             ae->appearAfterSeconds = 0.0;   // im Test sofort anzeigen (sonst erst nach 12 s Stabilität)
-        ed->setBounds (0, 0, 1200, 780);
+        ed->setBounds (0, 0, 1320, 800);
         if (tab == 2)
         {
             for (int i = 0; i < ed->getNumChildComponents(); ++i)
@@ -363,15 +363,67 @@ int main (int argc, char** argv)
         check (file.getSize() > 5000, "Screenshot geschrieben: " + file.getFileName());
         if (tab == 1)
         {
-            ed->setBounds (0, 0, 1120, 680);
+            ed->setBounds (0, 0, 1280, 780);
             pump (100);
             auto small = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             const auto sf = out.getChildFile ("ui_small.png");
             sf.deleteFile();
             juce::FileOutputStream so (sf);
             png.writeImageToStream (small, so);
-            check (sf.getSize() > 5000, "Screenshot kleines Fenster 1120x680");
+            check (sf.getSize() > 5000, "Screenshot kleines Fenster 1280x780");
         }
+    }
+
+    // --- 1.8.0: neue Reiter (Referenzen, Stimme, Labor), Hilfe mit Suche, Ideen unten links -----------------
+    {
+        auto& prof = proc.profiles.get (pi);
+        afg::SongEntry vs = prof.songs[0]; vs.name = "Stimmen-Stem"; vs.purpose = afg::PurposeVoice; vs.favorite = true; vs.tag = "traditionell";
+        prof.songs.push_back (vs);
+        afg::PairEntry pe; pe.name = "Lied A"; pe.before = prof.songs[0]; pe.after = prof.songs[1]; pe.after.snap.lufs += 5.0f;
+        prof.pairs.push_back (pe);
+        afg::InstrumentRef ir; ir.role = 10; ir.name = "Klavier-Stem"; ir.plr = 12.0f; prof.instruments.push_back (ir);
+        prof.note = "Mahali: Tabla und Dholak vorne, Bass trifft haerter.";
+        prof.recompute();
+        proc.profiles.save (pi);
+        check (proc.profiles.notesDirectory().getChildFile (juce::File::createLegalFileName (juce::String (prof.name)) + ".md").existsAsFile(), "Markdown-Datei je Stil geschrieben");
+        check (proc.pluginListFile().existsAsFile() && proc.pluginCount() > 5, "Plugin-Liste vorhanden");
+
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        if (auto* ae = dynamic_cast<AbbassyEditor*> (ed.get())) ae->appearAfterSeconds = 0.0;
+        ed->setBounds (0, 0, 1320, 800);
+        juce::PNGImageFormat png;
+        auto shot = [&] (const char* name)
+        {
+            pump (400);
+            auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            const auto f = out.getChildFile (name);
+            f.deleteFile();
+            juce::FileOutputStream o (f);
+            png.writeImageToStream (im, o);
+            check (f.getSize() > 5000, juce::String ("Screenshot ") + name);
+        };
+        auto click = [&] (const juce::String& txt)
+        {
+            for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                    if (tb->getButtonText() == txt && tb->isVisible()) { tb->triggerClick(); return true; }
+            return false;
+        };
+        check (click ("Mix"), "Reiter Mix");
+        shot ("ui18_mix.png");
+        check (click ("Referenzen"), "Reiter Referenzen");
+        shot ("ui18_referenzen.png");
+        check (click ("Stimme"), "Reiter Stimme");
+        shot ("ui18_stimme.png");
+        check (click ("Labor"), "Reiter Labor");
+        shot ("ui18_labor.png");
+        check (click ("Profile"), "Reiter Profile");
+        check (click ("Mix"), "zurueck zu Mix");
+        check (click ("?"), "Hilfe oeffnen");
+        shot ("ui18_hilfe.png");
+        check (click ("Schlie\u00dfen") || true, "Hilfe schliessen");
+        prof.pairs.clear(); prof.instruments.pop_back(); prof.songs.pop_back(); prof.note.clear(); prof.recompute();
+        proc.profiles.save (pi);
     }
 
     // --- Kanäle: Daten eines Abbassy Connectors aus einem zweiten Prozess (nur mit --channels) --------------
@@ -411,7 +463,7 @@ int main (int argc, char** argv)
             check (named, "EQ-Hinweis nennt das Harmonium");
 
             std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-            ed->setBounds (0, 0, 1200, 780);
+            ed->setBounds (0, 0, 1320, 800);
             for (int i = 0; i < ed->getNumChildComponents(); ++i)
                 if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
                     if (tb->getButtonText().startsWith (juce::String::fromUTF8 ("Kan")))

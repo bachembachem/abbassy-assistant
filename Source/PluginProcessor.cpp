@@ -85,12 +85,91 @@ AbbassyProcessor::AbbassyProcessor()
     fifoL.assign ((size_t) fifo.getTotalSize(), 0.0f);
     fifoR.assign ((size_t) fifo.getTotalSize(), 0.0f);
     retired.reserve (16);
+    clearLabor();
+    {   // Standard für die Sortierung (falls gewählt)
+        const auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                           .getChildFile ("Abbassy Assistant").getChildFile ("einstellungen.txt");
+        juce::StringArray lines;
+        f.readLines (lines);
+        for (auto& l : lines)
+        {
+            if (l.startsWith ("sortSteps=")) sortSteps = l.fromFirstOccurrenceOf ("=", false, false).getIntValue();
+            if (l.startsWith ("sortChannels=")) sortChannels = l.fromFirstOccurrenceOf ("=", false, false).getIntValue();
+        }
+    }
+    refreshPluginList();
 
     if (profiles.size() > 0)
         selectedProfile = juce::String (profiles.get (0).name);
 
     analysisThread = std::make_unique<AnalysisThread> (*this);
     analysisThread->startThread (juce::Thread::Priority::low);
+}
+
+void AbbassyProcessor::saveSortDefaults() const
+{
+    const auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                       .getChildFile ("Abbassy Assistant").getChildFile ("einstellungen.txt");
+    f.getParentDirectory().createDirectory();
+    f.replaceWithText ("sortSteps=" + juce::String (sortSteps.load()) + "\nsortChannels=" + juce::String (sortChannels.load()) + "\n");
+}
+
+juce::File AbbassyProcessor::pluginListFile() const
+{
+    return profiles.rootDirectory().getChildFile ("Meine Plugins.txt");
+}
+
+void AbbassyProcessor::refreshPluginList()
+{
+    std::vector<std::string> names;
+    juce::StringArray seen;
+    auto add = [&] (const juce::String& n)
+    {
+        if (n.isNotEmpty() && ! seen.contains (n, true)) { seen.add (n); names.push_back (n.toStdString()); }
+    };
+    const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    const juce::File dirs[] = { juce::File ("/Library/Audio/Plug-Ins/VST3"), home.getChildFile ("Library/Audio/Plug-Ins/VST3"),
+                                juce::File ("/Library/Audio/Plug-Ins/Components"), home.getChildFile ("Library/Audio/Plug-Ins/Components"),
+                                juce::File ("/Library/Audio/Plug-Ins/VST"), home.getChildFile ("Library/Audio/Plug-Ins/VST") };
+    for (auto& d : dirs)
+        if (d.isDirectory())
+            for (auto& f : d.findChildFiles (juce::File::findFilesAndDirectories, false))
+                if (! f.getFileName().startsWith ("Abbassy"))
+                    add (f.getFileNameWithoutExtension());
+
+    // Eigene Liste: für Plugins, die ein Ordner-Scan nicht sieht (z. B. einzelne Waves-Plugins stecken in "WaveShell")
+    const auto list = pluginListFile();
+    if (profiles.rootDirectory().isDirectory() && ! list.existsAsFile())
+        list.replaceWithText (juce::String::fromUTF8 (
+            "# Meine Plugins - eine Zeile pro Plugin. Zeilen mit # werden ignoriert.\n"
+            "# Der Ordner-Scan sieht einzelne Waves-Plugins nicht (sie stecken in WaveShell). Darum stehen sie hier.\n"
+            "# Ergänze alles, was du hast (z. B. SSL). Der Assistant nennt dann bei jedem Hinweis ein passendes Plugin aus dieser Liste.\n"
+            "FabFilter Pro-Q 4\nFabFilter Pro-Q 3\nFabFilter Pro-Q 2\nFabFilter Pro-C 2\nFabFilter Pro-DS\n"
+            "Waves S1 Stereo Imager\nWaves LoAir\nWaves R-Bass\nWaves C1 Gate\nWaves Doubler\nWaves Vocal Bender\n"
+            "Waves Butch Vig Vocals\nWaves R-Verb\nWaves Chris Lord-Alge Guitar\nAntares Auto-Tune\n"
+            "Kilohertz Multipass\niZotope Ozone 12\nSSL\n"
+            "Fruity Parametric EQ 2\nFruity Multiband Compressor\nFruity Limiter\nFruity Soft Clipper\nFruity Reverb 2\nFruity Delay 3\n"));
+    if (list.existsAsFile())
+        for (auto& n : afg::parsePluginList (list.loadFileAsString().toStdString()))
+            add (juce::String::fromUTF8 (n.c_str()));
+    afg::setInstalledPlugins (names);
+}
+
+std::vector<float> AbbassyProcessor::getLaborEnvelope() const
+{
+    int last = -1;
+    for (int i = kLaborSeconds - 1; i >= 0; --i)
+        if (laborEnv[(size_t) i].load() > -99.0f) { last = i; break; }
+    std::vector<float> out;
+    float prev = -100.0f;
+    for (int i = 0; i <= last; ++i)
+    {
+        float v = laborEnv[(size_t) i].load();
+        if (v <= -99.0f) v = prev;
+        out.push_back (v);
+        prev = v;
+    }
+    return out;
 }
 
 AbbassyProcessor::~AbbassyProcessor()
@@ -177,6 +256,24 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 }
             }
             wasPlaying = playing;
+            // Labor: Lautstärke je Sekunde der Songposition
+            if (playing)
+                if (const auto t = pos->getTimeInSeconds())
+                {
+                    const int sec = (int) std::floor (*t);
+                    if (sec >= 0 && sec < kLaborSeconds)
+                    {
+                        if (sec != laborSecond) { laborSecond = sec; laborPow = 0.0; laborN = 0; }
+                        const float* l = buffer.getReadPointer (0);
+                        const float* r = buffer.getReadPointer (nch > 1 ? 1 : 0);
+                        double acc = 0.0;
+                        for (int i = 0; i < n; ++i) acc += 0.5 * ((double) l[i] * l[i] + (double) r[i] * r[i]);
+                        laborPow += acc;
+                        laborN += n;
+                        const double mean = laborPow / (double) std::max<long> (laborN, 1);
+                        laborEnv[(size_t) sec].store ((float) (10.0 * std::log10 (std::max (mean, 1.0e-10))));
+                    }
+                }
         }
     }
 
@@ -425,6 +522,8 @@ void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("layoutLeftW", layoutLeftW.load());
     xml.setAttribute ("layoutRightW", layoutRightW.load());
     xml.setAttribute ("layoutIdeaFrac", (double) layoutIdeaFrac.load());
+    xml.setAttribute ("sortSteps", sortSteps.load());
+    xml.setAttribute ("sortChannels", sortChannels.load());
     xml.setAttribute ("match", matchLoudness.load());
     xml.setAttribute ("trim", (double) refTrimDb.load());
     xml.setAttribute ("loop", refLoop.load());
@@ -472,6 +571,8 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
     layoutLeftW = xml->getIntAttribute ("layoutLeftW", 262);
     layoutRightW = xml->getIntAttribute ("layoutRightW", 336);
     layoutIdeaFrac = (float) xml->getDoubleAttribute ("layoutIdeaFrac", 0.34);
+    sortSteps = xml->getIntAttribute ("sortSteps", sortSteps.load());
+    sortChannels = xml->getIntAttribute ("sortChannels", sortChannels.load());
     autoReset = xml->getIntAttribute ("stateVersion", 1) >= 2 ? xml->getBoolAttribute ("autoReset", false) : false;
     matchLoudness = xml->getBoolAttribute ("match", true);
     refTrimDb = (float) xml->getDoubleAttribute ("trim", 0.0);

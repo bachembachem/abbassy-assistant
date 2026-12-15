@@ -1,6 +1,9 @@
 #include "ProfileStore.h"
 
+#include <cmath>
 #include <cstdlib>
+
+#include "Roles.h"
 
 ProfileStore::ProfileStore()
 {
@@ -187,6 +190,48 @@ void ProfileStore::save (int index)
     songsDirectory (juce::String (e.profile.name)).createDirectory();
     e.file = fileFor (juce::String (e.profile.name));
     e.file.replaceWithText (juce::String (e.profile.serialise()), false, false, "\n");
+    exportMarkdown (index);
+}
+
+juce::File ProfileStore::notesDirectory() const { return rootDirectory().getChildFile ("Notizen"); }
+
+// Lesbare Fassung jedes Stils für Obsidian und zum Weitergeben: Notiz, Referenzen mit Zweck, Vorher/Nachher, Instrumente
+void ProfileStore::exportMarkdown (int index) const
+{
+    if (! juce::isPositiveAndBelow (index, profiles.size()))
+        return;
+    const auto& p = profiles.getReference (index).profile;
+    auto u = [] (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); };
+    const char* purposes[3] = { "Gesamt", "Beat", "Stimme" };
+    juce::String md;
+    md << "# " << u (p.name) << "\n\n";
+    if (! p.author.empty()) md << "Autor: " << u (p.author) << "\n\n";
+    if (! p.description.empty()) md << u (p.description) << "\n\n";
+    md << "## Notiz zum Stil\n\n" << (p.note.empty() ? juce::String ("(noch leer)") : u (p.note)) << "\n\n";
+    md << "## Referenzen\n\n";
+    for (auto& s : p.songs)
+        md << "- " << (s.favorite ? "★ " : "") << u (s.name) << " | Zweck: " << purposes[juce::jlimit (0, 2, s.purpose)]
+           << " | Art: " << (s.kind == afg::KindMaster ? "Mastering" : "Mix")
+           << (s.tag.empty() ? juce::String() : " | Merkmal: " + u (s.tag))
+           << " | " << juce::String (s.snap.lufs, 1) << " LUFS, Breite " << juce::String ((int) std::lround (s.snap.widthPct)) << " %\n";
+    if (! p.pairs.empty())
+    {
+        const auto pl = p.pairLearning();
+        md << "\n## Vorher/Nachher\n\n";
+        for (auto& q : p.pairs)
+            md << "- " << u (q.name) << ": " << juce::String (q.before.snap.lufs, 1) << " → " << juce::String (q.after.snap.lufs, 1) << " LUFS\n";
+        md << "\nGelernt (Schnitt aus " << pl.count << " Paaren): Lautheit " << juce::String (pl.dLufs, 1) << " dB, Spitze " << juce::String (pl.dTruePeak, 1)
+           << " dB, Breite " << juce::String ((int) std::lround (pl.dWidth)) << " Prozentpunkte; Spektrum Tiefbass " << juce::String (pl.dGroup[0], 1) << ", untere Mitten "
+           << juce::String (pl.dGroup[1], 1) << ", Mitten " << juce::String (pl.dGroup[2], 1) << ", Höhen " << juce::String (pl.dGroup[3], 1) << " dB.\n";
+    }
+    if (! p.instruments.empty())
+    {
+        md << "\n## Instrumente aus Referenzen\n\n";
+        for (auto& i : p.instruments)
+            md << "- " << afg::roleName (i.role) << ": " << u (i.name) << " (Spitze minus Lautheit " << juce::String (i.plr, 1) << " dB)\n";
+    }
+    notesDirectory().createDirectory();
+    notesDirectory().getChildFile (juce::File::createLegalFileName (juce::String (p.name)) + ".md").replaceWithText (md, false, false, "\n");
 }
 
 void ProfileStore::remove (int index)

@@ -24,6 +24,7 @@ struct Advice
     std::string fix;      // die Lösung als eine Zeile, z. B. "Bell -3,0 dB bei 80 Hz, Q 3,1" (farbig)
     std::string brief;    // Begründung kurz und einfach
     std::string more;     // ausführliche Begründung (hinter dem (i))
+    std::string recommend;// Werkzeug-Empfehlung: Art und passendes Plugin, z. B. "Werkzeug: Parametrischer EQ, z. B. FabFilter Pro-Q 4"
     int slot = -1;        // Kanal (Platz im Hub), der geändert werden soll; -1 = keiner
     float severity = 0.0f;
     bool isGood = false;  // "passt" - nur zur Bestätigung
@@ -35,8 +36,13 @@ struct Advice
     float meanDiffDb = 0.0f;
 };
 
+// 0 = dringend, 1 = mittel, 2 = kann warten
+inline int priorityOf (float severity) { return severity >= 12.0f ? 0 : severity >= 6.0f ? 1 : 2; }
+
 struct Report
 {
+    bool voiceFound = false;
+    float voiceRatioDb = 0.0f;        // Stimme minus Rest im Präsenzbereich (2 bis 5 kHz)
     bool enoughData = false;
     float score = 0.0f;               // 0..100, "Nähe zu deinem Sound"
     BandArray diff = makeBandArray (0.0f);   // eigener Mix minus Ziel (dB, normalisiert)
@@ -70,6 +76,17 @@ void adviseSidechain (Report& rep, const Snapshot& master, const std::vector<Cha
                       const std::vector<ChannelTimeline>& timelines, float bpm);
 // Hall-/Delay-Rückweg
 void adviseEffects (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels, const Profile* profile, float bpm);
+// Stimme gegen den Rest des Mixes (Stimmen-Kanäle gegen Gruppen, optional gegen eine Stimmen-Referenz)
+void adviseVoice (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels,
+                  const std::vector<ChannelTimeline>& timelines, const Profile* profile);
+// Was bei deinen Vorher/Nachher-Paaren gelernt wurde, als Master-Ideen
+void advisePairs (Report& rep, const Snapshot& master, const Profile* profile);
+
+// Labor: Arrangement-Ideen nach festen Regeln aus der Lautstärke-Hüllkurve des Songs (ein Wert je Sekunde)
+struct LaborIdea { float timeSec = 0; std::string title, why; };
+std::vector<LaborIdea> laborIdeas (const std::vector<float>& envelopeDb, int voiceActiveFlagsEverySec = 0, const std::vector<float>* voiceDb = nullptr);
+std::string formatTime (float sec);
+
 // Doppelte entfernen, nach Wichtigkeit sortieren
 void finishReport (Report& rep);
 // Stärke der "Problem"-Markierung je Hub-Platz (0..255), aus den offenen Hinweisen

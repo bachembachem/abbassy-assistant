@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Advisor.h"
+#include "PluginCatalog.h"
 #include "Analyzer.h"
 #include "Dsp.h"
 #include "Profile.h"
@@ -385,6 +386,76 @@ int main()
         for (int i = 0; i < 3; ++i) { afg::SongEntry e; e.name = "Titel " + std::to_string (i + 1); p.songs.push_back (e); }
         const auto txt = p.titleList();
         CHECK (txt.find ("1. Titel 1\n2. Titel 2\n3. Titel 3") != std::string::npos, "Titelliste: nummeriert, ein Titel pro Zeile");
+    }
+
+    // ---- 1.8.0: Zweck, Vorher/Nachher, Stilnotiz, Instrument, Stimme, Plugins, Labor -----------------------
+    {
+        auto mk = [] (float lufs, float hi)
+        {
+            afg::SongEntry e; e.name = "S"; e.snap.valid = true; e.snap.lufs = lufs; e.snap.truePeakDb = lufs + 9; e.snap.durationSec = 100;
+            e.snap.bandDb = afg::makeBandArray (-40.0f);
+            for (int b = 20; b < afg::kNumBands; ++b) e.snap.bandDb[(size_t) b] = -40.0f + hi;
+            return e;
+        };
+        afg::Profile p; p.name = "Neu"; p.note = "Tabla vorne\nBass hart\tTab";
+        auto s1 = mk (-9.0f, 0.0f); s1.favorite = true; s1.tag = "traditionell"; s1.kind = afg::KindMaster;
+        auto s2 = mk (-14.0f, 0.0f); s2.purpose = afg::PurposeVoice;
+        p.songs = { s1, s2 };
+        afg::PairEntry pe; pe.name = "Lied A"; pe.before = mk (-16.0f, 0.0f); pe.after = mk (-10.0f, 4.0f);
+        p.pairs.push_back (pe);
+        afg::InstrumentRef ir; ir.role = afg::RolePiano; ir.name = "Klavier"; ir.plr = 12.0f; p.instruments.push_back (ir);
+        p.recompute();
+        NEAR (p.lufsMean, -9.0, 0.01, "Lautheit nur aus Mastering-Referenz mit Zweck Gesamt");
+        CHECK (p.hasVoiceReference(), "Stimmen-Referenz erkannt");
+        afg::Profile q;
+        CHECK (afg::Profile::parse (p.serialise(), q), "Profil mit Neuerungen lesbar");
+        CHECK (q.songs.size() == 2 && q.songs[0].favorite && q.songs[0].tag == "traditionell" && q.songs[0].kind == afg::KindMaster
+               && q.songs[1].purpose == afg::PurposeVoice, "Zweck, Favorit, Art und Merkmal bleiben erhalten");
+        CHECK (q.note == p.note.substr (0, 11) + "\n" + "Bass hart    Tab" || q.note.find ("Tabla vorne\nBass hart") == 0, "Stilnotiz bleibt erhalten (Zeilenumbruch)");
+        CHECK (q.pairs.size() == 1 && q.pairs[0].name == "Lied A" && q.pairs[0].after.snap.valid && q.pairs[0].before.snap.valid, "Vorher/Nachher bleibt erhalten");
+        CHECK (q.instruments.size() == 1 && q.instruments[0].role == afg::RolePiano, "Instrument-Referenz bleibt erhalten");
+        const auto pl = q.pairLearning();
+        NEAR (pl.dLufs, 6.0, 0.01, "Gelernt: Lautheit +6");
+        CHECK (pl.dGroup[3] > 2.0f, "Gelernt: Höhen angehoben");
+        afg::RoleStat rs;
+        CHECK (q.effectiveRole (afg::RolePiano, rs) && rs.plr > 11.9f, "Instrument-Referenz ersetzt Dynamik der Rolle");
+
+        afg::Snapshot master; master.valid = true; master.durationSec = 60; master.lufs = -13.0f; master.bandDb = afg::makeBandArray (-40.0f);
+        afg::Report rep; rep.enoughData = true;
+        afg::advisePairs (rep, master, &q);
+        bool lufs = false, hf = false;
+        for (auto& a : rep.advice) { if (a.id == "pair:lufs") lufs = true; if (a.id == "pair:band3") hf = true; }
+        CHECK (lufs && hf, "Master-Ideen aus Vorher/Nachher");
+    }
+    {
+        // Stimme verdeckt: Gitarre dominiert im Präsenzbereich
+        afg::Snapshot master; master.valid = true; master.durationSec = 60; master.lufs = -12.0f; master.bandDb = afg::makeBandArray (-40.0f);
+        afg::ChannelInfo v; v.id = 1; v.role = afg::RoleVocal; v.valid = 1; v.slot = 1; v.durationSec = 60; v.lufs = -16.0f; v.bandDb = afg::makeBandArray (-60.0f);
+        afg::ChannelInfo g; g.id = 2; g.role = afg::RoleGuitar; g.valid = 1; g.slot = 2; g.durationSec = 60; g.lufs = -14.0f; g.bandDb = afg::makeBandArray (-60.0f);
+        for (int b = 19; b <= 23; ++b) { v.bandDb[(size_t) b] = -55.0f; g.bandDb[(size_t) b] = -40.0f; master.bandDb[(size_t) b] = -39.0f; }
+        afg::Report rep; rep.enoughData = true;
+        afg::adviseVoice (rep, master, { v, g }, {}, nullptr);
+        bool head = false, comp = false;
+        for (auto& a : rep.advice) { if (a.id == "voice:masked") head = true; if (a.id.rfind ("voice:mask:", 0) == 0) comp = true; }
+        CHECK (head && comp, "Stimme: Maskierung erkannt und Konkurrent benannt");
+        afg::finishReport (rep);
+        bool rec = false;
+        for (auto& a : rep.advice) if (a.id.rfind ("voice:mask:", 0) == 0 && ! a.recommend.empty()) rec = true;
+        CHECK (rec, "Plugin-Empfehlung an Hinweis");
+    }
+    {
+        afg::setInstalledPlugins (afg::parsePluginList ("# Kommentar\nFabFilter Pro-Q 4\n  Waves S1 Imager  \n"));
+        CHECK (afg::installedPlugins().size() == 2, "Plugin-Liste lesen");
+        CHECK (afg::recommendTool (afg::ToolKind::EqParametric).find ("Pro-Q 4") != std::string::npos, "EQ-Empfehlung nutzt installiertes Plugin");
+        CHECK (afg::recommendTool (afg::ToolKind::Imager).find ("S1") != std::string::npos, "Imager-Empfehlung");
+        CHECK (afg::recommendTool (afg::ToolKind::Reverb).find ("Fruity Reverb") != std::string::npos, "Rückfall auf FL-eigenes Plugin");
+        afg::setInstalledPlugins ({});
+        std::vector<float> env (120, -20.0f);
+        for (size_t i = 60; i < env.size(); ++i) env[i] = -12.0f;
+        const auto ideas = afg::laborIdeas (env);
+        bool jump = false;
+        for (auto& i : ideas) if (i.title.find ("1:00") != std::string::npos) jump = true;
+        CHECK (jump, "Labor: Sprung bei 1:00 erkannt");
     }
 
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");

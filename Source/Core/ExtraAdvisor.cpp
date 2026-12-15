@@ -1,0 +1,344 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+
+#include "Advisor.h"
+#include "PluginCatalog.h"
+#include "Roles.h"
+
+// Stimme gegen Mix, Gelerntes aus Vorher/Nachher-Paaren und Labor-Ideen (Arrangement nach festen Regeln).
+// Alle Texte sind UTF-8.
+namespace afg
+{
+namespace
+{
+double pw (float db) { return std::pow (10.0, db / 10.0); }
+float dbOfP (double p) { return (float) (10.0 * std::log10 (std::max (p, 1.0e-12))); }
+std::string sgn (float v, int d = 1) { return (v > 0.0f ? "+" : "") + fmt (v, d); }
+
+// Präsenzbereich der Stimme: 2 bis 5 kHz (Bänder 19..23)
+constexpr int kPresLo = 19, kPresHi = 23;
+
+double bandPower (const BandArray& b, int lo, int hi)
+{
+    double p = 0;
+    for (int i = lo; i <= hi; ++i) p += pw (b[(size_t) i]);
+    return p;
+}
+} // namespace
+
+std::string formatTime (float sec)
+{
+    const int s = (int) std::lround (std::max (0.0f, sec));
+    char buf[16];
+    std::snprintf (buf, sizeof buf, "%d:%02d", s / 60, s % 60);
+    return buf;
+}
+
+void adviseVoice (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels,
+                  const std::vector<ChannelTimeline>& timelines, const Profile* profile)
+{
+    if (! master.valid || ! rep.enoughData)
+        return;
+
+    // Stimme: Einzelspuren haben Vorrang, sonst Gruppen
+    const ChannelInfo* voice = nullptr;
+    for (int pass = 0; pass < 2 && voice == nullptr; ++pass)
+        for (auto& c : channels)
+            if (c.valid && c.role == RoleVocal && c.durationSec >= 10.0f && c.level == pass
+                && (voice == nullptr || c.lufs > voice->lufs))
+                voice = &c;
+    if (voice == nullptr)
+        return;
+
+    const std::string vname = voice->label[0] ? std::string ("Stimme \"") + voice->label + "\"" : std::string ("Stimme");
+
+    // 1) Wie weit liegt die Stimme im Präsenzbereich über dem Rest?
+    const double vp = bandPower (voice->bandDb, kPresLo, kPresHi);
+    const double mp = bandPower (master.bandDb, kPresLo, kPresHi);
+    const double rest = std::max (mp - vp, mp * 0.02);
+    const float ratio = dbOfP (vp) - dbOfP (rest);
+    rep.voiceFound = true;
+    rep.voiceRatioDb = ratio;
+
+    // 2) Gegenüber einer Stimmen-Referenz: Spektralform der Stimme
+    const bool haveRef = profile != nullptr && profile->hasVoiceReference();
+    float presDiff = 0.0f, airDiff = 0.0f, bodyDiff = 0.0f;
+    if (haveRef)
+    {
+        const auto refN = profile->voiceNorm();
+        const auto myN = normalisedBands (voice->bandDb);
+        auto avg = [&] (int lo, int hi, const BandArray& a) { float s = 0; for (int i = lo; i <= hi; ++i) s += a[(size_t) i]; return s / (float) (hi - lo + 1); };
+        presDiff = avg (kPresLo, kPresHi, myN) - avg (kPresLo, kPresHi, refN);
+        airDiff = avg (24, 28, myN) - avg (24, 28, refN);
+        bodyDiff = avg (8, 12, myN) - avg (8, 12, refN);
+    }
+
+    if (haveRef && presDiff < -1.5f)
+    {
+        const float g = std::min (4.0f, std::round (-presDiff * 0.7f * 2.0f) / 2.0f);
+        Advice a;
+        a.area = Advice::Area::Mix;
+        a.id = "voice:presence";
+        a.track = vname;
+        a.tool = "EQ";
+        a.slot = voice->slot;
+        a.severity = 6.0f + std::fabs (presDiff);
+        a.action = "Auf " + vname + ": Bell +" + fmt (g, 1) + " dB bei 3,2 kHz, Q 0,9";
+        a.why = "Deine Stimme hat im Bereich 2 bis 5 kHz im Schnitt " + fmt (-presDiff, 1) + " dB weniger als deine Stimmen-Referenz. "
+                "Dort sitzt die Verständlichkeit und das Durchsetzen. Wirkt die Stimme dumpf oder \"aufgesetzt\", fehlt oft genau das.";
+        rep.advice.push_back (a);
+    }
+    if (haveRef && airDiff < -2.5f)
+    {
+        const float g = std::min (3.5f, std::round (-airDiff * 0.6f * 2.0f) / 2.0f);
+        Advice a;
+        a.area = Advice::Area::Mix;
+        a.id = "voice:air";
+        a.track = vname;
+        a.tool = "EQ";
+        a.slot = voice->slot;
+        a.severity = 4.0f + std::fabs (airDiff);
+        a.action = "Auf " + vname + ": High-Shelf +" + fmt (g, 1) + " dB ab 9 kHz";
+        a.why = "Über 6 kHz fehlt der Stimme im Vergleich zu deiner Stimmen-Referenz etwa " + fmt (-airDiff, 1)
+                + " dB. Das gibt den glasklaren Glanz. Bei Zischlauten vorher einen De-Esser setzen.";
+        rep.advice.push_back (a);
+    }
+    if (haveRef && bodyDiff > 2.5f)
+    {
+        Advice a;
+        a.area = Advice::Area::Mix;
+        a.id = "voice:body";
+        a.track = vname;
+        a.tool = "EQ";
+        a.slot = voice->slot;
+        a.severity = 3.0f + bodyDiff;
+        a.action = "Auf " + vname + ": Bell -" + fmt (std::min (3.0f, std::round (bodyDiff * 0.6f * 2.0f) / 2.0f), 1) + " dB bei 250 Hz, Q 1,2";
+        a.why = "Im Bereich 160 bis 400 Hz hat deine Stimme etwa " + fmt (bodyDiff, 1) + " dB mehr als die Referenz. Das macht sie dumpf und deckt Instrumente zu.";
+        rep.advice.push_back (a);
+    }
+
+    // 3) Stimme geht im Präsenzbereich unter? (ohne Referenz: allgemeine Faustregel)
+    if (ratio < -6.0f)
+    {
+        // Wer verdeckt sie am meisten? Kanäle (keine Stimme/Backing/Hall) mit dem größten Anteil im Präsenzbereich, die oft gleichzeitig spielen
+        struct Cand { const ChannelInfo* c; double share; double overlap; };
+        std::vector<Cand> cands;
+        auto timelineOf = [&] (int slot) -> const ChannelTimeline* { for (auto& t : timelines) if (t.slot == slot) return &t; return nullptr; };
+        const auto* vt = timelineOf (voice->slot);
+        for (auto& c : channels)
+        {
+            if (! c.valid || c.level != voice->level || &c == voice || c.role == RoleVocal || c.role == RoleBacking
+                || c.role == RoleReverbReturn || c.durationSec < 10.0f)
+                continue;
+            const double share = bandPower (c.bandDb, kPresLo, kPresHi) / std::max (mp, 1e-30);
+            if (share < 0.12)
+                continue;
+            double overlap = 0.5;
+            if (vt != nullptr)
+                if (const auto* ct = timelineOf (c.slot))
+                {
+                    std::map<int, float> a, b;
+                    for (auto& x : vt->bins) a[x.id] = x.db[2];
+                    for (auto& x : ct->bins) b[x.id] = x.db[2];
+                    std::vector<float> va;
+                    for (auto& kv : a) if (b.count (kv.first)) va.push_back (kv.second);
+                    if (va.size() >= 80)
+                    {
+                        std::vector<float> s = va; std::sort (s.begin(), s.end());
+                        const float thr = std::max (s[(size_t) (0.9 * (double) (s.size() - 1))], -70.0f) - 12.0f;
+                        int act = 0, both = 0;
+                        const float cmax = [&] { float m = -200; for (auto& kv : b) m = std::max (m, kv.second); return m; }();
+                        for (auto& kv : a)
+                            if (b.count (kv.first) && kv.second > thr)
+                            {
+                                ++act;
+                                both += b[kv.first] > cmax - 12.0f ? 1 : 0;
+                            }
+                        overlap = act > 0 ? (double) both / (double) act : 0.0;
+                    }
+                }
+            cands.push_back ({ &c, share, overlap });
+        }
+        std::sort (cands.begin(), cands.end(), [] (const Cand& x, const Cand& y) { return x.share * (0.4 + x.overlap) > y.share * (0.4 + y.overlap); });
+
+        Advice head;
+        head.area = Advice::Area::Mix;
+        head.id = "voice:masked";
+        head.track = vname;
+        head.tool = "Pegel";
+        head.slot = voice->slot;
+        head.severity = 5.0f + std::min(8.0f, -ratio - 6.0f);
+        const float up = std::min (2.0f, std::round (((-6.0f - ratio) * 0.5f + 0.5f) * 2.0f) / 2.0f);
+        head.action = vname + " im Mix sichtbarer machen";
+        head.detail = "Erst die Konkurrenz im Bereich 2 bis 5 kHz absenken (siehe unten), danach höchstens " + sgn (std::max (0.5f, up), 1) + " dB am Pegel-Regler.";
+        head.why = "Im Bereich 2 bis 5 kHz liegt die Stimme " + fmt (-ratio, 1) + " dB unter allem anderen zusammen. Die Stimme wird dort von anderen Spuren verdeckt (maskiert) "
+                   "und klingt dann hinten oder aufgesetzt. Besser als die Stimme lauter zu drehen: den Konkurrenten dort Platz nehmen.";
+        rep.advice.push_back (head);
+
+        int n = 0;
+        for (auto& cd : cands)
+        {
+            if (n >= 2) break;
+            Advice a;
+            a.area = Advice::Area::Mix;
+            a.id = "voice:mask:" + std::to_string (cd.c->role) + ":" + std::to_string (cd.c->slot);
+            const std::string name = std::string (roleName (cd.c->role)) + (cd.c->label[0] ? std::string (" \"") + cd.c->label + "\"" : std::string());
+            a.track = name;
+            a.tool = "Dynamischer EQ";
+            a.slot = cd.c->slot;
+            a.severity = 4.0f + (float) (cd.share * 10.0);
+            a.action = "Auf " + name + ": Bell -2,0 dB bei 3 kHz, Q 0,8 (dynamisch, nur wenn die Stimme spielt)";
+            a.why = name + " hat " + fmt ((float) (cd.share * 100.0), 0) + " % der Energie im Bereich 2 bis 5 kHz und spielt "
+                    + fmt ((float) (cd.overlap * 100.0), 0) + " % der Zeit gleichzeitig mit der Stimme. Genau dort braucht die Stimme Platz. "
+                    "Mit einem dynamischen EQ (Sidechain von der Stimme) wird nur dann abgesenkt, wenn die Stimme singt.";
+            rep.advice.push_back (a);
+            ++n;
+        }
+    }
+    else if (! haveRef || (presDiff >= -1.5f && airDiff >= -2.5f && bodyDiff <= 2.5f))
+    {
+        Advice a;
+        a.area = Advice::Area::Mix;
+        a.id = "voice:ok";
+        a.track = vname;
+        a.tool = "EQ";
+        a.isGood = true;
+        a.action = vname + " sitzt gut im Mix";
+        a.why = "Im Bereich 2 bis 5 kHz liegt die Stimme " + fmt (ratio, 1) + " dB " + (ratio >= 0 ? "über" : "unter") + " dem Rest"
+                + (haveRef ? " und passt zu deiner Stimmen-Referenz." : ".");
+        rep.advice.push_back (a);
+    }
+}
+
+void advisePairs (Report& rep, const Snapshot& master, const Profile* profile)
+{
+    if (profile == nullptr || ! rep.enoughData || ! master.valid)
+        return;
+    const auto pl = profile->pairLearning();
+    if (pl.count == 0)
+        return;
+    const std::string src = "In deinen " + std::to_string (pl.count) + " Vorher/Nachher-Paaren";
+
+    const float target = master.lufs + pl.dLufs;
+    if (std::fabs (pl.dLufs) >= 0.8f)
+    {
+        Advice a;
+        a.area = Advice::Area::Master;
+        a.id = "pair:lufs";
+        a.track = "Master";
+        a.tool = "Limiter";
+        a.severity = 3.0f + std::fabs (pl.dLufs);
+        a.action = "Lautheit um " + fmt (std::fabs (pl.dLufs), 1) + " dB " + (pl.dLufs > 0 ? "anheben" : "senken") + " (Ziel etwa " + fmt (target, 1) + " LUFS)";
+        a.why = src + " hat der Ingenieur die Lautheit im Schnitt um " + sgn (pl.dLufs, 1) + " LU verändert, die Spitzen um " + sgn (pl.dTruePeak, 1)
+                + " dB. Dein Mix liegt aktuell bei " + fmt (master.lufs, 1) + " LUFS.";
+        rep.advice.push_back (a);
+    }
+    const char* names[4] = { "Tiefbass und Bass (25 bis 100 Hz)", "untere Mitten (125 bis 400 Hz)", "Mitten (500 Hz bis 2 kHz)", "Höhen (über 2,5 kHz)" };
+    const char* fix[4] = { "Low-Shelf %s dB ab 100 Hz", "Bell %s dB bei 250 Hz, Q 0,7", "Bell %s dB bei 1,2 kHz, Q 0,6", "High-Shelf %s dB ab 4 kHz" };
+    for (int g = 0; g < 4; ++g)
+    {
+        if (std::fabs (pl.dGroup[g]) < 1.0f)
+            continue;
+        const float amt = std::round (std::clamp (pl.dGroup[g], -4.0f, 4.0f) * 2.0f) / 2.0f;
+        char buf[96];
+        std::snprintf (buf, sizeof buf, fix[g], sgn (amt, 1).c_str());
+        Advice a;
+        a.area = Advice::Area::Master;
+        a.id = "pair:band" + std::to_string (g);
+        a.track = "Master";
+        a.tool = "EQ";
+        a.severity = 2.5f + std::fabs (pl.dGroup[g]);
+        a.action = std::string ("Auf Summe: ") + buf;
+        a.why = src + " hat der Ingenieur " + names[g] + " im Schnitt um " + sgn (pl.dGroup[g], 1) + " dB " + (pl.dGroup[g] > 0 ? "angehoben" : "abgesenkt")
+                + " (im Verhältnis zum Rest). Das ist das, was dein Mix vorher noch nicht hatte.";
+        rep.advice.push_back (a);
+    }
+    if (pl.dWidth > 3.0f || pl.dWidth < -3.0f)
+    {
+        Advice a;
+        a.area = Advice::Area::Master;
+        a.id = "pair:width";
+        a.track = "Master";
+        a.tool = "Stereo";
+        a.severity = 2.0f + std::fabs (pl.dWidth) * 0.2f;
+        a.action = std::string ("Stereobreite ") + (pl.dWidth > 0 ? "um etwa " : "um etwa ") + fmt (std::fabs (pl.dWidth), 0) + " Prozentpunkte " + (pl.dWidth > 0 ? "erhöhen" : "verringern");
+        a.why = src + " hat der Ingenieur die Breite im Schnitt um " + sgn (pl.dWidth, 0) + " Prozentpunkte verändert (Bass unter 120 Hz: " + sgn (pl.dLowWidth, 0)
+                + "). Dein Mix liegt aktuell bei " + fmt (master.widthPct, 0) + " %.";
+        rep.advice.push_back (a);
+    }
+}
+
+std::vector<LaborIdea> laborIdeas (const std::vector<float>& env, int, const std::vector<float>*)
+{
+    std::vector<LaborIdea> out;
+    const int n = (int) env.size();
+    if (n < 40)
+        return out;
+    auto mean = [&] (int a, int b)
+    {
+        a = std::max (a, 0); b = std::min (b, n);
+        if (b <= a) return -100.0f;
+        double s = 0; for (int i = a; i < b; ++i) s += env[(size_t) i];
+        return (float) (s / (b - a));
+    };
+
+    // Regel 1: deutlicher Lautstärkesprung nach oben -> Aufbau davor
+    std::vector<std::pair<float, int>> jumps;
+    for (int t = 6; t < n - 6; ++t)
+    {
+        const float d = mean (t, t + 5) - mean (t - 5, t);
+        if (d > 3.5f)
+            jumps.push_back ({ d, t });
+    }
+    std::sort (jumps.begin(), jumps.end(), std::greater<>());
+    std::vector<int> used;
+    auto farFromUsed = [&] (int t) { for (int u : used) if (std::abs (u - t) < 12) return false; return true; };
+    int count = 0;
+    for (auto& j : jumps)
+    {
+        if (count >= 3 || ! farFromUsed (j.second))
+            continue;
+        used.push_back (j.second);
+        ++count;
+        LaborIdea a;
+        a.timeSec = (float) std::max (0, j.second - 3);
+        a.title = "Aufbau vor dem Einsatz bei " + formatTime ((float) j.second) + ": Reverse-Hall oder Riser auf der Stimme (letztes Wort)";
+        a.why = "Bei " + formatTime ((float) j.second) + " springt die Lautstärke um " + fmt (j.first, 1) + " dB nach oben. Ein kurzer Aufbau davor (Reverse-Hall, Riser, "
+                "Filter, der sich öffnet) macht den Einsatz größer.";
+        out.push_back (a);
+        LaborIdea b;
+        b.timeSec = (float) std::max (0, j.second - 1);
+        b.title = "Kurze Pause kurz vor " + formatTime ((float) j.second) + ": alles für einen Schlag stumm";
+        b.why = "Ein Moment Stille vor einem lauten Einsatz lässt ihn härter treffen. Mit Automation der Master-Lautstärke oder einem kurzen Mute auf der Summe testen.";
+        out.push_back (b);
+    }
+
+    // Regel 2: lange gleichförmige Strecke -> Abwechslung
+    int start = 0;
+    while (start < n - 16)
+    {
+        int end = start + 16;
+        auto spread = [&] (int a, int b) { float lo = 1e9f, hi = -1e9f; for (int i = a; i < b; ++i) { lo = std::min (lo, env[(size_t) i]); hi = std::max (hi, env[(size_t) i]); } return hi - lo; };
+        if (spread (start, end) < 2.5f && mean (start, end) > -45.0f)
+        {
+            while (end < n && spread (start, end + 1) < 2.5f) ++end;
+            LaborIdea a;
+            a.timeSec = (float) (start + (end - start) / 2);
+            a.title = "Abwechslung bei " + formatTime (a.timeSec) + ": für ein bis zwei Takte alle Elemente bis auf Stimme und Tabla rausnehmen";
+            a.why = "Von " + formatTime ((float) start) + " bis " + formatTime ((float) end) + " bleibt die Lautstärke fast gleich (" + std::to_string (end - start)
+                    + " Sekunden). Ein Moment mit weniger Elementen, danach alles wieder rein, hält die Spannung.";
+            out.push_back (a);
+            start = end;
+        }
+        else
+            start += 4;
+    }
+
+    std::sort (out.begin(), out.end(), [] (const LaborIdea& x, const LaborIdea& y) { return x.timeSec < y.timeSec; });
+    if (out.size() > 8)
+        out.resize (8);
+    return out;
+}
+} // namespace afg

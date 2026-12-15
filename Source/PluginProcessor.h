@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Advisor.h"
+#include "PluginCatalog.h"
 #include "Dsp.h"
 #include "Hub.h"
 #include "ProfileStore.h"
@@ -50,12 +51,25 @@ public:
     std::atomic<bool> hostPlaying { false };      // läuft die Wiedergabe in FL Studio?
     afg::LiveTap liveTap;                          // für die flüssige Spektrumanzeige
     double sampleRate() const { return hostSampleRate.load(); }
-    void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); }   // setzt auch alle Connectors zurück
+    void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); clearLabor(); }   // setzt auch alle Connectors zurück
     std::vector<afg::ChannelInfo> getChannels() const { return afg::Hub::get().readAll(); }
     std::atomic<bool> showTarget { true }, showMine { true }, showLive { true };   // Kurven im Frequenzbild
     std::atomic<int> layoutLeftW { 262 }, layoutRightW { 336 };   // Breite der Seitenbereiche (verschiebbar)
     std::atomic<float> layoutIdeaFrac { 0.34f };
     std::atomic<bool> freezeAdvice { false };     // Vorschläge einfrieren
+    // Sortierung: Schritte 0 = Reihenfolge wie zuvor, 1 = wichtigste zuerst; Kanäle 0 = wichtigste zuerst, 1 = wie im Mixer, 2 = "passt schon" zuerst
+    std::atomic<int> sortSteps { 1 }, sortChannels { 0 };
+    void saveSortDefaults() const;                // als Standard für neue Projekte merken
+
+    // Plugin-Liste (Ordner-Scan plus "Meine Plugins.txt" im Datenordner) für die Werkzeug-Empfehlungen
+    void refreshPluginList();
+    juce::File pluginListFile() const;
+    int pluginCount() const { return (int) afg::installedPlugins().size(); }
+
+    // Labor: Lautstärke-Hüllkurve des Master-Signals, ein Wert je Sekunde der Songposition (dB, -100 = unbekannt)
+    static constexpr int kLaborSeconds = 3600;
+    std::vector<float> getLaborEnvelope() const;
+    void clearLabor() { for (auto& v : laborEnv) v.store (-100.0f); laborSecond = -1; laborPow = 0; laborN = 0; }
     std::atomic<bool> autoReset { false };      // beim Start der Wiedergabe von vorn messen (aus: die Messung läuft gleitend weiter)
 
     // Protokoll der erledigten Schritte und der Schritte, die nicht zu deinem Stil passen (wird im Projekt gespeichert)
@@ -122,6 +136,10 @@ private:
     juce::AbstractFifo fifo { 1 << 18 };
     std::vector<float> fifoL, fifoR;
     std::atomic<bool> resetRequested { false };
+    std::array<std::atomic<float>, kLaborSeconds> laborEnv;
+    int laborSecond = -1;
+    double laborPow = 0.0;
+    long laborN = 0;
     std::atomic<double> hostSampleRate { 0.0 };
     mutable juce::SpinLock snapLock;
     afg::Snapshot published, publishedLong;

@@ -69,3 +69,7 @@ Quellcode ebenfalls unter AGPLv3 veröffentlichen oder eine JUCE-Lizenz erwerben
 ## Datenordner (ab 1.5.0)
 Alles liegt in einem Ordner (Standard: Dokumente/Abbassy Assistant):
 `Messwerte/` (ein .afgprofile je Stil) und `Referenzsongs/<Stil>/` (Kopien der Songs). Zum Mitnehmen oder Teilen den Ordner zippen und auf dem anderen Rechner im Reiter Profile unter "Datenordner" auswählen.
+
+
+## Reiter (ab 1.8.0)
+Mix, Master, Profile, Kanäle, **Referenzen** (Songs mit Zweck, Vorher/Nachher, Stilnotiz, Instrument-Referenzen), **Stimme** (Stimme gegen Mix) und **Labor** (Arrangement-Ideen als Test). Die Hilfe (?) hat eine Themenliste mit Suche. Im Datenordner liegen außerdem `Notizen/` (lesbare Markdown-Dateien je Stil) und `Meine Plugins.txt` (deine Plugin-Liste für die Werkzeug-Empfehlungen).

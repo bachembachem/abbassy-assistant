@@ -3,6 +3,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include "PluginCatalog.h"
 
 #include "Advisor.h"
 #include "Roles.h"
@@ -210,7 +211,16 @@ void adviseRoles (Report& rep, const Snapshot& master, const std::vector<Channel
     {
         if (a.dur < 10.0f)
             continue;
-        const RoleStat* stat = profile != nullptr ? profile->findRole (a.role) : nullptr;
+        // Gelernte Werte plus Instrument-Referenzen (z. B. das Klavier aus einem Referenzsong)
+        RoleStat statCopy;
+        const RoleStat* stat = nullptr;
+        bool haveLevel = false;
+        if (profile != nullptr && profile->effectiveRole (a.role, statCopy))
+        {
+            stat = &statCopy;
+            const auto* base = profile->findRole (a.role);
+            haveLevel = base != nullptr && base->count > 0;
+        }
         const bool learned = stat != nullptr && stat->count > 0;
         const int slot = a.main->slot;
         const float trim = a.n == 1 ? a.main->trimDb : 0.0f;
@@ -218,7 +228,7 @@ void adviseRoles (Report& rep, const Snapshot& master, const std::vector<Channel
                                            : "Pegel des lautesten Kanals dieser Rolle (" + std::string (a.main->label[0] ? a.main->label : "ohne Namen") + ")";
 
         // ---- Pegel gegenüber dem ganzen Mix ----------------------------------------------------
-        if (learned)
+        if (learned && haveLevel)
         {
             const float rel = a.lufs - master.lufs;
             const float delta = stat->relLevelDb - rel;
@@ -662,7 +672,14 @@ void finishReport (Report& rep)
     }
     rep.advice = std::move (out);
     for (auto& a : rep.advice)
+    {
         polish (a);
+        if (! a.isGood)
+        {
+            const auto kind = kindOfAdvice (a.tool, a.shape, a.action);
+            a.recommend = recommendTool (kind);
+        }
+    }
     std::stable_sort (rep.advice.begin(), rep.advice.end(),
                       [] (const Advice& x, const Advice& y) { return x.severity > y.severity; });
 }

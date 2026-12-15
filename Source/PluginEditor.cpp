@@ -130,12 +130,12 @@ ChannelView::ChannelView()
 }
 
 void ChannelView::setData (const std::vector<afg::ChannelInfo>& c, const afg::Snapshot&, bool hubOk,
-                           const std::array<uint8_t, afg::kHubSlots>& problems, const std::array<std::string, afg::kHubSlots>& tools)
+                           const std::array<uint8_t, afg::kHubSlots>& problems, const std::array<std::string, afg::kHubSlots>& tools, int sortMode)
 {
     hub = hubOk;
     const bool changedCount = c.size() != count;
     count = c.size();
-    content.setData (c, problems, tools);
+    content.setData (c, problems, tools, sortMode);
     if (changedCount)
         resized();
     content.repaint();
@@ -533,6 +533,8 @@ void AdviceCard::buildLayout (float width)
     s.append (utf8 (polished ? advice.headline : advice.action) + "\n", font (15.5f, true), text);
     if (polished && ! advice.fix.empty())
         s.append (utf8 (advice.fix) + "\n", font (14.0f, true), teal);
+    if (polished && ! advice.recommend.empty())
+        s.append (utf8 (advice.recommend) + "\n", font (12.0f), accent.withAlpha (0.85f));
     else if (! polished && ! advice.detail.empty())
         s.append (utf8 (advice.detail) + "\n", font (12.5f, true), teal);
     s.append (utf8 (polished && ! advice.brief.empty() ? advice.brief : advice.why), font (12.5f), textSoft);
@@ -598,7 +600,21 @@ void AdviceCard::paint (juce::Graphics& g)
     auto head = utf8 (advice.tool);
     if (advice.track.size() > 0 && ! advice.isGood)
         head += juce::String::fromUTF8 ("  ·  ") + utf8 (advice.track);
-    g.drawText (head, 28, 8, getWidth() - 40, 22, juce::Justification::centredLeft);
+    const bool showPill = ! advice.isGood && advice.id.rfind ("info:", 0) != 0 && advice.severity > 0.0f;
+    g.drawText (head, 28, 8, getWidth() - 40 - (showPill ? 96 : 0), 22, juce::Justification::centredLeft);
+    if (showPill)
+    {
+        const int pr = afg::priorityOf (advice.severity);
+        const char* names[3] = { "dringend", "mittel", "kann warten" };
+        const juce::Colour cols[3] = { bad, accent, dim };
+        const int w = pr == 2 ? 78 : 64;
+        auto pill = juce::Rectangle<int> (getWidth() - 34 - (hasMore() ? 0 : -22) - w - 6, 10, w, 18).toFloat();
+        g.setColour (cols[pr].withAlpha (0.18f));
+        g.fillRoundedRectangle (pill, 9.0f);
+        g.setColour (cols[pr]);
+        g.setFont (font (10.5f, true));
+        g.drawText (names[pr], pill.toNearestInt(), juce::Justification::centred);
+    }
 
     layout.draw (g, juce::Rectangle<float> (14.0f, 32.0f, (float) getWidth() - 28.0f - (hasMore() ? 20.0f : 0.0f), layout.getHeight() + 4.0f));
 
@@ -697,7 +713,7 @@ void AdviceList::setAdvice (const std::vector<afg::Advice>& list)
 {
     juce::String sig;
     for (auto& a : list)
-        sig << utf8 (a.id) << "|" << utf8 (a.headline) << "|" << utf8 (a.fix) << "|" << utf8 (a.action) << "|" << utf8 (a.why) << "\n";
+        sig << utf8 (a.id) << "|" << utf8 (a.headline) << "|" << utf8 (a.fix) << "|" << utf8 (a.action) << "|" << utf8 (a.why) << "|" << afg::priorityOf (a.severity) << "|" << utf8 (a.recommend) << "\n";
     if (sig == signature)
         return;
     signature = sig;
@@ -763,11 +779,11 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
 {
     setLookAndFeel (&look);
     setResizable (true, true);
-    setResizeLimits (1120, 680, 1900, 1200);
+    setResizeLimits (1280, 780, 1900, 1200);
 
     // --- Reiter -------------------------------------------------------------------------------
-    const char* tabNames[4] = { "Mix", "Master", "Profile", "Kan\u00e4le" };
-    for (int i = 0; i < 4; ++i)
+    const char* tabNames[kNumTabs] = { "Mix", "Master", "Profile", "Kan\u00e4le", "Referenzen", "Stimme", "Labor" };
+    for (int i = 0; i < kNumTabs; ++i)
     {
         auto& b = tabButtons[i];
         b.setButtonText (juce::String::fromUTF8 (tabNames[i]));
@@ -776,7 +792,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
         b.onClick = [this, i] { setTab (i); };
         addAndMakeVisible (b);
     }
-    tabButtons[juce::jlimit (0, 3, proc.activeTab)].setToggleState (true, juce::dontSendNotification);
+    tabButtons[juce::jlimit (0, kNumTabs - 1, proc.activeTab)].setToggleState (true, juce::dontSendNotification);
 
     addAndMakeVisible (profileBox);
     addAndMakeVisible (targetBox);
@@ -793,7 +809,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     targetBox.onChange = [this] { proc.selectedTargetSong = targetBox.getSelectedId() - 2; };
     addAndMakeVisible (helpButton);
     helpButton.setTooltip ("Hilfe");
-    helpButton.onClick = [this] { showHelp (! helpView.isVisible()); };
+    helpButton.onClick = [this] { showHelp (! helpPanel.isVisible()); };
 
     // --- Mitte --------------------------------------------------------------------------------
     addAndMakeVisible (spectrum);
@@ -809,7 +825,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     };
     addAndMakeVisible (resetButton);
     resetButton.onClick = [this] { proc.resetAnalysis(); held.clear(); frozenOutput.clear(); };
-    for (auto* s : { &splitLeft, &splitRight, &splitIdeas })
+    for (auto* s : { &splitLeft, &splitRight })
         addAndMakeVisible (s);
     leftW = proc.layoutLeftW.load();
     rightW = proc.layoutRightW.load();
@@ -818,14 +834,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     splitLeft.onDrag = [this] (int d) { leftW = dragStartValue + d; resized(); repaint(); };
     splitRight.onStart = [this] { dragStartValue = rightW; };
     splitRight.onDrag = [this] (int d) { rightW = dragStartValue - d; resized(); repaint(); };
-    splitIdeas.onStart = [this] { dragStartValue = ideaList.getHeight(); };
-    splitIdeas.onDrag = [this] (int d)
-    {
-        const int total = adviceList.getHeight() + ideaList.getHeight();
-        if (total > 0) ideaFrac = (float) (dragStartValue - d) / (float) total;
-        resized(); repaint();
-    };
-    for (auto* s : { &splitLeft, &splitRight, &splitIdeas })
+    for (auto* s : { &splitLeft, &splitRight })
         s->onEnd = [this] { proc.layoutLeftW = leftW; proc.layoutRightW = rightW; proc.layoutIdeaFrac = ideaFrac; };
     addAndMakeVisible (freezeButton);
     freezeButton.setButtonText (juce::String::fromUTF8 ("Vorschläge einfrieren"));
@@ -849,18 +858,42 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     protocolView.onClose = [this] { showProtocol (false); };
     protocolView.onUndo = [this] (const AbbassyProcessor::LogEntry& e) { undoLog (e); };
 
-    addChildComponent (helpView);
-    helpView.setMultiLine (true, true);
-    helpView.setReadOnly (true);
-    helpView.setScrollbarsShown (true);
-    helpView.setCaretVisible (false);
-    helpView.setFont (font (14.0f));
-    helpView.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff181a1e));
-    helpView.setColour (juce::TextEditor::outlineColourId, line);
-    helpView.setIndents (16, 12);
-    addChildComponent (helpCloseButton);
-    helpCloseButton.setButtonText (juce::String::fromUTF8 ("Schließen"));
-    helpCloseButton.onClick = [this] { showHelp (false); };
+    addChildComponent (helpPanel);
+    helpPanel.setTopics (abbassyHelpTopics());
+    helpPanel.onClose = [this] { showHelp (false); };
+    addChildComponent (refPanel);
+    addChildComponent (voicePanel);
+    addChildComponent (laborPanel);
+    voicePanel.setHeader (juce::String::fromUTF8 ("STIMME GEGEN MIX"),
+                          juce::String::fromUTF8 ("Prüft laufend, wie die Stimme im Mix sitzt: Wird sie von anderen Spuren verdeckt? Fehlt Präsenz oder Glanz gegenüber deiner Stimmen-Referenz? "
+                                                  "Dafür braucht die Stimmenspur einen Abbassy Connector mit der Rolle Stimme. Eine Stimmen-Referenz legst du im Reiter Referenzen an (Zweck: Stimme)."));
+    laborPanel.setHeader (juce::String::fromUTF8 ("LABOR (TEST)"),
+                          juce::String::fromUTF8 ("Arrangement-Ideen nach festen Regeln aus der Lautstärke deines Songs, mit Zeitmarke und Begründung. Das ist ein Test und keine künstliche Intelligenz. "
+                                                  "Spiele den Song dafür einmal von Anfang bis Ende ab."));
+    voicePanel.list.onDone = [this] (const afg::Advice& a) { markDone (a); };
+    voicePanel.list.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    laborPanel.list.onDone = [this] (const afg::Advice& a) { markDone (a); };
+    laborPanel.list.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    refPanel.onAddSongs = [this] (int purpose, int kind) { chooseSongs (purpose, kind); };
+    refPanel.onAddPair = [this] { addPair(); };
+    refPanel.onAddInstrument = [this] { addInstrument(); };
+    refPanel.onChanged = [this] { rebuildTargetBox(); songList.updateContent(); songList.repaint(); };
+    refPanel.onListen = [this] (int row)
+    {
+        const int pi = currentProfileIndex();
+        if (pi < 0 || row < 0 || row >= (int) proc.profiles.get (pi).songs.size()) { showToast (juce::String::fromUTF8 ("Wähle zuerst einen Song in der Liste.")); return; }
+        const auto f = proc.profiles.resolveSongPath (proc.profiles.get (pi).songs[(size_t) row].path);
+        if (f.existsAsFile()) proc.loadReferenceAsync (f);
+        else showToast (juce::String::fromUTF8 ("Die Audiodatei dieses Songs wurde nicht gefunden."));
+    };
+    refPanel.onAskText = [this] (const juce::String& t, const juce::String& m, const juce::String& init, std::function<void (juce::String)> cb)
+    {
+        askForText (t, m, init, juce::String::fromUTF8 ("Speichern"), std::move (cb));
+    };
+    for (auto* b : { &sortStepsButton, &sortChannelsButton })
+        addChildComponent (b);
+    sortStepsButton.onClick = [this] { sortMenu (false); };
+    sortChannelsButton.onClick = [this] { sortMenu (true); };
     addAndMakeVisible (addMixButton);
     addMixButton.setButtonText (juce::String::fromUTF8 ("Mix als Vorbild aufnehmen"));
     addMixButton.onClick = [this] { addCurrentMix(); };
@@ -1165,7 +1198,7 @@ void AbbassyEditor::updateTabVisibility()
     const bool channelsTab = proc.activeTab == ChannelTab;
     spectrum.setVisible (! profile && ! channelsTab);
     channelView.setVisible (channelsTab);
-    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &splitIdeas, &protocolButton, &addMixButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
                                                               &loadRefButton, &positionBar, &abA, &abB, &playButton, &loopButton,
                                                               &matchButton, &trimSlider })
         c->setVisible (! profile);
@@ -1174,6 +1207,8 @@ void AbbassyEditor::updateTabVisibility()
         markerSet[i].setVisible (! profile);
         markerJump[i].setVisible (! profile);
     }
+    sortChannelsButton.setVisible (channelsTab);
+    sortStepsButton.setVisible (! profile && ! channelsTab);
     for (auto* c : std::initializer_list<juce::Component*> { &profileList, &songList, &newProfileButton, &deleteProfileButton,
                                                               &importProfileButton, &exportProfileButton, &infoProfileButton,
                                                               &mergeProfileButton, &addSongsButton,
@@ -1186,6 +1221,28 @@ void AbbassyEditor::updateTabVisibility()
     }
     if (profile)
         profileChanged();
+    updateOverlays();
+}
+
+void AbbassyEditor::updateOverlays()
+{
+    const int tab = proc.activeTab;
+    if (tab != RefTab)
+        refPanel.flushNote();
+    refPanel.setVisible (tab == RefTab);
+    voicePanel.setVisible (tab == VoiceTab);
+    laborPanel.setVisible (tab == LaborTab);
+    const bool overlay = tab >= RefTab;
+    if (overlay)
+    {
+        showProtocol (false);
+        helpPanel.toFront (false);
+    }
+    if (tab == RefTab) { refPanel.reload(); refPanel.toFront (false); }
+    if (tab == VoiceTab) voicePanel.toFront (false);
+    if (tab == LaborTab) laborPanel.toFront (false);
+    if (helpPanel.isVisible()) helpPanel.toFront (false);
+    resized();
 }
 
 void AbbassyEditor::showToast (const juce::String& message)
@@ -1317,64 +1374,18 @@ void AbbassyEditor::updateLoop()
     }
 }
 
-void AbbassyEditor::addSongFiles (const juce::Array<juce::File>& files)
+void AbbassyEditor::addSongFiles (const juce::Array<juce::File>& files, int purpose, int kind)
 {
-    const int pi = currentProfileIndex();
-    if (pi < 0 || files.isEmpty())
-        return;
-    const auto profileName = juce::String (proc.profiles.get (pi).name);
-    const auto destDir = proc.profiles.songsDirectory (profileName);
-
-    auto* p = &proc;
-    auto alive = proc.aliveFlag();
-    juce::Component::SafePointer<AbbassyEditor> safe (this);
-    const int total = files.size();
-    proc.jobsRunning += 1;
-    proc.jobProgress = 0.0f;
-
-    proc.jobs().addJob ([p, alive, safe, files, profileName, destDir, total]
+    auto* store = &proc;
+    measureInto (files, [store, purpose, kind] (afg::Profile& prof, int, const juce::File& file, const afg::Snapshot& snap)
     {
-        for (int i = 0; i < total; ++i)
-        {
-            if (p->cancelJobs.load())
-                break;
-            afg::Snapshot measured;
-            juce::String err;
-            const auto original = files[i];
-            // Kopie in den Datenordner (Unterordner des Stils); gemessen wird die Kopie.
-            auto file = ProfileStore::copyIntoFolder (original, destDir);
-            if (file == juce::File())
-                file = original;   // Kopieren nicht möglich: Original verwenden
-            const bool ok = ReferenceLoader::measure (file, p->formatManager, measured, p->cancelJobs,
-                                                      [p, i, total] (float pr) { p->jobProgress = ((float) i + pr) / (float) total; }, &err);
-            juce::MessageManager::callAsync ([p, alive, safe, file, measured, ok, err, i, total, profileName]
-            {
-                if (! alive->load())
-                    return;
-                const int idx = p->profiles.indexOfName (profileName);
-                if (ok && idx >= 0)
-                {
-                    afg::SongEntry e;
-                    e.name = file.getFileNameWithoutExtension().toStdString();
-                    e.path = p->profiles.storedSongPath (file);
-                    e.snap = measured;
-                    auto& prof = p->profiles.get (idx);
-                    prof.songs.push_back (e);
-                    prof.recompute();
-                    p->profiles.save (idx);
-                    p->jobStatus = juce::String::fromUTF8 ("Fertig: ") + file.getFileNameWithoutExtension();
-                }
-                else if (! ok)
-                    p->jobStatus = err;
-                if (i == total - 1)
-                {
-                    p->jobsRunning -= 1;
-                    p->jobProgress = 1.0f;
-                }
-                if (safe != nullptr)
-                    safe->profileChanged();
-            });
-        }
+        afg::SongEntry e;
+        e.name = file.getFileNameWithoutExtension().toStdString();
+        e.path = store->profiles.storedSongPath (file);
+        e.snap = snap;
+        e.purpose = purpose;
+        e.kind = kind;
+        prof.songs.push_back (e);
     });
 }
 
@@ -1491,54 +1502,212 @@ void AbbassyEditor::showProtocol (bool show)
 
 void AbbassyEditor::showHelp (bool show)
 {
+    helpPanel.setVisible (show);
     if (show)
     {
-        helpView.setText (juce::String::fromUTF8 (
-            "HILFE\n\n"
-            "WO KOMMEN DIE PLUGINS HIN?\n"
-            "Abbassy Assistant: auf den Master (Mixer-Spur \"Master\"). Am besten ans ENDE der Effektkette, also nach EQ, Kompressor und Limiter. "
-            "Dann misst er genau das, was du später exportierst, und der A/B-Vergleich mit der Referenz klingt wie der fertige Song.\n"
-            "Abbassy Connector: auf jede Spur oder Gruppe, die du messen lassen willst, ebenfalls ans ENDE der Effektkette dieser Spur. "
-            "Er misst dann das Signal, das tatsächlich in den Mix geht. Gib ihm im Plugin die passende Rolle (Stimme, Kick, Tabla, ...).\n"
-            "Der Connector gehört also nicht an den Anfang. Dort würde er die Wirkung deiner EQs und Kompressoren nicht sehen.\n\n"
-            "PEGEL-REGLER IM CONNECTOR\n"
-            "Der Fader im FL-Mixer sitzt hinter allen Plugins der Spur. Deshalb hat der Connector einen eigenen Pegel-Regler (Bereich -24 bis +12 dB). "
-            "Bei 0 dB bleibt das Signal unverändert. Die Hinweise nennen oft den Zielwert für diesen Regler. Weil der Connector das Signal nach dem Regler misst, siehst du sofort die Wirkung.\n\n"
-            "RUHIGE VORSCHLÄGE\n"
-            "Ein Vorschlag erscheint erst, wenn er etwa 12 Sekunden stabil gemessen wurde, und bleibt danach stehen (bis zu 60 Sekunden, auch wenn die Messung kurz schwankt). "
-            "Mit \"Vorschläge einfrieren\" (links unten) hältst du die Liste ganz an. Das (i) in einer Karte zeigt die ausführliche Begründung. "
-            "Die farbige Zeile ist die Einstellung, die du direkt am Plugin einträgst.\n"
-            "Die Kurven im Frequenzbild kannst du ausschalten: einfach auf Zielbereich, Dein Mix oder Jetzt (live) in der Legende klicken. "
-            "Wenn das Lied gestoppt ist, hört das Pulsieren auf und die roten Markierungen bleiben ruhig stehen.\n\n"
-            "SETZE / ZU (MARKER 1 BIS 4)\n"
-            "Das gilt für den REFERENZSONG, den du im Player links geladen hast.\n"
-            "Setze 1 bis 4 merkt sich die Stelle, an der der Referenzsong gerade steht (z. B. der Refrain).\n"
-            "Zu 1 bis 4 springt im Referenzsong zu der gemerkten Stelle.\n"
-            "Mit Marker 1 und 2 kannst du einen Bereich als Loop abspielen. FL Studio selbst kann das Plugin nicht steuern: Den eigenen Song musst du in FL Studio an die passende Stelle setzen.\n\n"
-            "MESSUNG UND HINWEISE\n"
-            "Die ersten Hinweise kommen nach etwa 25 Sekunden Wiedergabe. Danach misst das Plugin laufend weiter. Die Hinweise beruhen auf dem Durchschnitt der letzten 60 Sekunden, nichts wird gelöscht oder neu begonnen. "
-            "\"Neu messen\" beginnt bewusst von vorn. In der Frequenzkurve zeigt die helle Fläche \"Jetzt (live)\", die kräftige Linie ist der 60-Sekunden-Durchschnitt.\n"
-            "Jeder Hinweis nennt unten, warum. Bei Kompressoren stehen Threshold, Ratio, Attack, Release, Knee und Makeup dabei (und bei Parallel-Kompression der Anteil).\n\n"
-            "ERLEDIGT / NICHT MEIN STIL / PROTOKOLL\n"
-            "Erledigt blendet den Hinweis aus. Nicht mein Stil blendet ihn aus und macht das Plugin in diesem Frequenzbereich toleranter. "
-            "Im Protokoll (Knopf neben der Überschrift) steht beides mit Uhrzeit. Mit Rückgängig kommt der Hinweis zurück und der Lerneffekt wird zurückgenommen. "
-            "Das Protokoll gehört zum Projekt: ein neues Projekt beginnt leer.\n\n"
-            "MIX ALS VORBILD AUFNEHMEN\n"
-            "Wenn dir ein Mix gefällt: ganz abspielen, dann \"Mix als Vorbild aufnehmen\". Das Profil merkt sich den Gesamtklang und, wenn Connectors verbunden sind, "
-            "auch Pegel, Klangfarbe und Dynamik je Rolle (Kick, Snare, Stimme, ...). Danach kann der Assistant sagen, wenn zum Beispiel die Kick 2 dB zu leise ist.\n\n"
-            "ROT PULSIERENDE KANÄLE\n"
-            "Im Reiter Kanäle und im Connector-Fenster pulsiert ein Kanal sanft rot, wenn ein offener Hinweis diesen Kanal betrifft.\n\n"
-            "IDEEN & VORSCHLÄGE (UNTEN LINKS)\n"
-            "Hier stehen Sidechain-Vorschläge (z. B. Kick gegen Bass), Hall/Delay-Tipps und Zeitwerte nach Tempo. Das sind keine künstliche Intelligenz, sondern Regeln, die mit deinen gemessenen Kanälen und deinen Vorbild-Mixen arbeiten.\n\n"
-            "PROFILE TEILEN\n"
-            "Der Export enthält nur Messwerte und die Songtitel, kein Audio und keine Dateipfade. \"Titelliste\" kopiert alle Titel des Profils oder speichert sie als Textdatei."),
-            juce::dontSendNotification);
-        helpView.moveCaretToTop (false);
+        helpPanel.toFront (false);
+        helpPanel.focusSearch();
     }
-    helpView.setVisible (show);
-    helpCloseButton.setVisible (show);
-    if (show) { helpView.toFront (false); helpCloseButton.toFront (false); }
     resized();
+}
+
+void AbbassyEditor::sortMenu (bool channelsList)
+{
+    juce::PopupMenu m;
+    if (channelsList)
+    {
+        const int cur = proc.sortChannels.load();
+        m.addItem (1, juce::String::fromUTF8 ("Wichtigste zuerst (Problemkanäle oben)"), true, cur == 0);
+        m.addItem (2, "Wie im Mixer", true, cur == 1);
+        m.addItem (3, juce::String::fromUTF8 ("\"Passt schon\" zuerst"), true, cur == 2);
+    }
+    else
+    {
+        const int cur = proc.sortSteps.load();
+        m.addItem (1, "Wichtigste zuerst", true, cur == 1);
+        m.addItem (2, juce::String::fromUTF8 ("Reihenfolge wie zuvor (ruhig)"), true, cur == 0);
+    }
+    m.addSeparator();
+    m.addItem (9, juce::String::fromUTF8 ("Auswahl als Standard für neue Projekte merken"));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (channelsList ? &sortChannelsButton : &sortStepsButton), [this, channelsList] (int r)
+    {
+        if (r == 0) return;
+        if (r == 9) { proc.saveSortDefaults(); showToast (juce::String::fromUTF8 ("Als Standard gemerkt.")); return; }
+        if (channelsList) proc.sortChannels = r - 1;
+        else proc.sortSteps = r == 1 ? 1 : 0;
+        held.size();   // Reihenfolge wird beim nächsten Durchlauf neu angewendet
+        refresh();
+    });
+}
+
+void AbbassyEditor::profileRowDoubleClicked (int row)
+{
+    if (! juce::isPositiveAndBelow (row, proc.profiles.size()))
+        return;
+    proc.selectedProfile = juce::String (proc.profiles.get (row).name);
+    proc.selectedTargetSong = -1;
+    rebuildProfileBox();
+    for (int i = 0; i < kNumTabs; ++i)
+        tabButtons[i].setToggleState (i == RefTab, juce::dontSendNotification);
+    setTab (RefTab);
+    refPanel.focusNote();
+}
+
+// Misst Dateien im Hintergrund und übergibt jedes Ergebnis an "store" (läuft im Message-Thread, in Reihenfolge der Dateien)
+void AbbassyEditor::measureInto (const juce::Array<juce::File>& files,
+                                 std::function<void (afg::Profile&, int, const juce::File&, const afg::Snapshot&)> store)
+{
+    const int pi = currentProfileIndex();
+    if (pi < 0 || files.isEmpty())
+        return;
+    const auto profileName = juce::String (proc.profiles.get (pi).name);
+    const auto destDir = proc.profiles.songsDirectory (profileName);
+
+    auto* p = &proc;
+    auto alive = proc.aliveFlag();
+    juce::Component::SafePointer<AbbassyEditor> safe (this);
+    const int total = files.size();
+    proc.jobsRunning += 1;
+    proc.jobProgress = 0.0f;
+
+    proc.jobs().addJob ([p, alive, safe, files, profileName, destDir, total, store]
+    {
+        for (int i = 0; i < total; ++i)
+        {
+            if (p->cancelJobs.load())
+                break;
+            afg::Snapshot measured;
+            juce::String err;
+            const auto original = files[i];
+            auto file = ProfileStore::copyIntoFolder (original, destDir);   // Kopie in den Datenordner; gemessen wird die Kopie
+            if (file == juce::File())
+                file = original;
+            const bool ok = ReferenceLoader::measure (file, p->formatManager, measured, p->cancelJobs,
+                                                      [p, i, total] (float pr) { p->jobProgress = ((float) i + pr) / (float) total; }, &err);
+            juce::MessageManager::callAsync ([p, alive, safe, file, measured, ok, err, i, total, profileName, store]
+            {
+                if (! alive->load())
+                    return;
+                const int idx = p->profiles.indexOfName (profileName);
+                if (ok && idx >= 0)
+                {
+                    auto& prof = p->profiles.get (idx);
+                    store (prof, i, file, measured);
+                    prof.recompute();
+                    p->profiles.save (idx);
+                    p->jobStatus = juce::String::fromUTF8 ("Fertig: ") + file.getFileNameWithoutExtension();
+                }
+                else if (! ok)
+                    p->jobStatus = err;
+                if (i == total - 1)
+                {
+                    p->jobsRunning -= 1;
+                    p->jobProgress = 1.0f;
+                }
+                if (safe != nullptr)
+                {
+                    safe->profileChanged();
+                    safe->refPanel.reload();
+                    if (i == total - 1 && p->jobStatus.isNotEmpty())
+                        safe->showToast (p->jobStatus);
+                }
+            });
+        }
+    });
+}
+
+void AbbassyEditor::chooseSongs (int purpose, int kind)
+{
+    if (currentProfileIndex() < 0) { showToast (juce::String::fromUTF8 ("Lege zuerst im Reiter \"Profile\" ein Profil an.")); return; }
+    chooser = std::make_unique<juce::FileChooser> (purpose == afg::PurposeVoice ? juce::String::fromUTF8 ("Stimme (am besten ein Stem) wählen")
+                                                   : purpose == afg::PurposeBeat ? juce::String::fromUTF8 ("Beat (am besten ein Stem) wählen")
+                                                   : juce::String::fromUTF8 ("Referenzsongs wählen"),
+                                                   juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                          [this, purpose, kind] (const juce::FileChooser& fc) { addSongFiles (fc.getResults(), purpose, kind); });
+}
+
+void AbbassyEditor::addPair()
+{
+    if (currentProfileIndex() < 0) { showToast (juce::String::fromUTF8 ("Lege zuerst im Reiter \"Profile\" ein Profil an.")); return; }
+    const auto types = juce::String ("*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a");
+    chooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("1/2 Vorher: dein eigener Mix"), juce::File(), types);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, types] (const juce::FileChooser& fc)
+    {
+        const auto before = fc.getResult();
+        if (! before.existsAsFile())
+            return;
+        // zweiter Dialog erst nach diesem Aufruf (der erste Chooser darf nicht in seinem eigenen Callback ersetzt werden)
+        juce::MessageManager::callAsync ([this, before, types]
+        {
+            chooser2 = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("2/2 Nachher: fertige Fassung vom Ingenieur"), before.getParentDirectory(), types);
+            chooser2->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                   [this, before] (const juce::FileChooser& fc2)
+            {
+                const auto after = fc2.getResult();
+                if (! after.existsAsFile())
+                    return;
+                const auto name = before.getFileNameWithoutExtension().toStdString();
+                juce::Array<juce::File> files;
+                files.add (before);
+                files.add (after);
+                measureInto (files, [name] (afg::Profile& prof, int i, const juce::File& f, const afg::Snapshot& snap)
+                {
+                    afg::SongEntry e;
+                    e.name = f.getFileNameWithoutExtension().toStdString();
+                    e.snap = snap;
+                    if (i == 0)
+                    {
+                        afg::PairEntry pe;
+                        pe.name = name;
+                        pe.before = e;
+                        prof.pairs.push_back (pe);
+                    }
+                    else if (! prof.pairs.empty() && prof.pairs.back().name == name && ! prof.pairs.back().after.snap.valid)
+                        prof.pairs.back().after = e;
+                });
+                showToast (juce::String::fromUTF8 ("Beide Fassungen werden gemessen ..."));
+            });
+        });
+    });
+}
+
+void AbbassyEditor::addInstrument()
+{
+    if (currentProfileIndex() < 0) { showToast (juce::String::fromUTF8 ("Lege zuerst im Reiter \"Profile\" ein Profil an.")); return; }
+    juce::PopupMenu m;
+    for (int r = 0; r < afg::kNumRoles; ++r)
+        m.addItem (r + 1, juce::String::fromUTF8 (afg::roleName (r)));
+    m.showMenuAsync (juce::PopupMenu::Options(), [this] (int sel)
+    {
+        if (sel == 0)
+            return;
+        const int role = sel - 1;
+        chooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Referenz mit ") + juce::String::fromUTF8 (afg::roleName (role)) + juce::String::fromUTF8 (" (am besten ein Stem)"),
+                                                       juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this, role] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (! f.existsAsFile())
+                return;
+            juce::Array<juce::File> files;
+            files.add (f);
+            measureInto (files, [role] (afg::Profile& prof, int, const juce::File& file, const afg::Snapshot& snap)
+            {
+                afg::InstrumentRef r;
+                r.role = role;
+                r.name = file.getFileNameWithoutExtension().toStdString();
+                r.path = "";
+                r.plr = snap.plr();
+                r.lra = snap.lra;
+                r.norm = afg::normalisedBands (snap.bandDb);
+                prof.instruments.push_back (r);
+            });
+            showToast (juce::String::fromUTF8 ("Instrument wird gemessen ..."));
+        });
+    });
 }
 
 void AbbassyEditor::dataFolderMenu()
@@ -1588,6 +1757,7 @@ void AbbassyEditor::dataFolderMenu()
                                                           if (f == juce::File()) return;
                                                           if (proc.profiles.setRootDirectory (f))
                                                           {
+                                                              proc.refreshPluginList();
                                                               profileChanged();
                                                               showToast (juce::String::fromUTF8 ("Datenordner gewechselt: ") + f.getFullPathName());
                                                           }
@@ -1642,12 +1812,14 @@ void AbbassyEditor::timerCallback()
     // Flüssige Anzeige: Kurve und Pulsieren jedes Bild, die Hinweise (rechnerisch aufwendiger) etwa 10 Mal pro Sekunde
     ++frameCount;
     updateLive();
+    if (refPanel.isVisible() && frameCount % 30 == 0)
+        refPanel.flushNote();
     if (proc.activeTab == ChannelTab)
     {
         if (frameCount % 2 == 0)
             channelView.animate();
     }
-    else if (proc.activeTab != ProfileTab)
+    else if (proc.activeTab == MixTab || proc.activeTab == MasterTab)
         spectrum.repaint();
 
     if (frameCount % 6 == 0)
@@ -1767,11 +1939,13 @@ void AbbassyEditor::refresh()
         afg::adviseRoles (report, snap, channels, prof, bpm);
         afg::adviseSidechain (report, snap, channels, timelines, bpm);
         afg::adviseEffects (report, snap, channels, prof, bpm);
+        afg::adviseVoice (report, snap, channels, timelines, prof);
+        afg::advisePairs (report, snap, prof);
         afg::finishReport (report);
     }
 
     // Hinweise für die Listen: Erledigtes und "Nicht mein Stil" bleiben ausgeblendet, bis es im Protokoll rückgängig gemacht wird
-    std::vector<afg::Advice> list, ideas, open;
+    std::vector<afg::Advice> list, ideas, open, voiceAdvice;
     const bool masterTab = proc.activeTab == MasterTab;
     if (! target.valid)
     {
@@ -1806,14 +1980,57 @@ void AbbassyEditor::refresh()
         {
             if (! a.isGood)
                 open.push_back (a);
+            if (a.id.rfind ("voice:", 0) == 0)
+                voiceAdvice.push_back (a);
             if (a.area == afg::Advice::Area::Idea)
                 ideas.push_back (a);
             else if ((a.area == afg::Advice::Area::Master) == masterTab)
                 list.push_back (a);
         }
     }
+    // Sortierung der Schritte: 1 = wichtigste zuerst, 0 = Reihenfolge wie zuvor (ruhig)
+    if (proc.sortSteps.load() == 1)
+        std::stable_sort (list.begin(), list.end(), [] (const afg::Advice& x, const afg::Advice& y) { return x.severity > y.severity; });
     adviceList.setAdvice (list);
     ideaList.setAdvice (ideas);
+    sortStepsButton.setButtonText (proc.sortSteps.load() == 1 ? juce::String::fromUTF8 ("Wichtigste") : juce::String::fromUTF8 ("Wie zuvor"));
+    {
+        const char* names[3] = { "Wichtigste", "Wie im Mixer", "Passt zuerst" };
+        sortChannelsButton.setButtonText (juce::String::fromUTF8 (names[juce::jlimit (0, 2, proc.sortChannels.load())]));
+    }
+
+    // Reiter Stimme und Labor
+    if (voicePanel.isVisible() || laborPanel.isVisible())
+    {
+        voicePanel.list.setAdvice (voiceAdvice);
+        if (report.voiceFound)
+            voicePanel.setStatus (juce::String::fromUTF8 ("Stimme im Bereich 2 bis 5 kHz: ") + db (report.voiceRatioDb) + juce::String::fromUTF8 (" dB gegenüber dem Rest"));
+        else
+            voicePanel.setStatus (juce::String::fromUTF8 ("Noch keine Stimme gemessen. Setze auf die Stimmenspur einen Abbassy Connector mit der Rolle Stimme."));
+        if (ticks % 20 == 1 || laborCache.empty())
+        {
+            const auto env = proc.getLaborEnvelope();
+            laborCache.clear();
+            for (auto& idea : afg::laborIdeas (env))
+            {
+                afg::Advice a;
+                a.area = afg::Advice::Area::Idea;
+                a.id = "labor:" + std::to_string ((int) idea.timeSec) + ":" + std::to_string (std::hash<std::string>{} (idea.title) % 100000);
+                a.tool = "Labor (Test)";
+                a.track = afg::formatTime (idea.timeSec);
+                a.headline = idea.title;
+                a.action = idea.title;
+                a.brief = idea.why;
+                a.why = idea.why;
+                if (! proc.isLogged (utf8 (a.id)))
+                    laborCache.push_back (a);
+            }
+            laborEnvSeconds = (int) env.size();
+        }
+        laborPanel.list.setAdvice (laborCache);
+        laborPanel.setStatus (laborEnvSeconds < 40 ? juce::String::fromUTF8 ("Noch zu wenig Song gehört (") + juce::String (laborEnvSeconds) + juce::String::fromUTF8 (" s). Spiele ihn einmal ab Anfang durch.")
+                                                   : juce::String::fromUTF8 ("Aus ") + juce::String (laborEnvSeconds) + juce::String::fromUTF8 (" Sekunden Song, sortiert nach Zeit."));
+    }
 
     // Störende Kanäle markieren (Kanäle-Reiter und Connector-Fenster)
     {
@@ -1827,7 +2044,7 @@ void AbbassyEditor::refresh()
         afg::Hub::get().setProblems (lv);
     }
     gPulseAnimated = proc.hostPlaying.load();
-    channelView.setData (channels, snap, afg::Hub::get().available(), problemLv, problemTool);
+    channelView.setData (channels, snap, afg::Hub::get().available(), problemLv, problemTool, proc.sortChannels.load());
 
     // Referenz-Player
     const bool hasRef = proc.getReference() != nullptr;
@@ -1944,8 +2161,8 @@ void AbbassyEditor::paint (juce::Graphics& g)
     if (! profileTab)
     {
         drawPanelTitle (g, leftArea.reduced (14, 0).removeFromTop (34), juce::String::fromUTF8 ("REFERENZ-PLAYER (A/B)"));
-        drawPanelTitle (g, rightArea.reduced (14, 0).removeFromTop (34).withTrimmedRight (92),
-                        proc.activeTab == MasterTab ? juce::String::fromUTF8 ("MASTERING: NÄCHSTE SCHRITTE") : juce::String::fromUTF8 ("MIX: NÄCHSTE SCHRITTE"));
+        drawPanelTitle (g, rightArea.reduced (14, 0).removeFromTop (34).withTrimmedRight (192),
+                        proc.activeTab == MasterTab ? juce::String::fromUTF8 ("MASTER: SCHRITTE") : juce::String::fromUTF8 ("MIX: SCHRITTE"));
         if (! ideaArea.isEmpty())
         {
             g.setColour (line);
@@ -2081,6 +2298,10 @@ void AbbassyEditor::paint (juce::Graphics& g)
         }
     }
 
+}
+
+void AbbassyEditor::paintOverChildren (juce::Graphics& g)
+{
     // Hinweis-Einblendung
     if (toast.isNotEmpty() && juce::Time::getMillisecondCounterHiRes() < toastUntil)
     {
@@ -2108,8 +2329,8 @@ void AbbassyEditor::resized()
     // Kopfzeile
     {
         int x = 250;
-        const int widths[4] = { 60, 72, 74, 72 };
-        for (int i = 0; i < 4; ++i)
+        const int widths[kNumTabs] = { 54, 68, 66, 66, 90, 66, 58 };
+        for (int i = 0; i < kNumTabs; ++i)
         {
             tabButtons[i].setBounds (x, 16, widths[i], 32);
             x += widths[i] + 6;
@@ -2117,7 +2338,7 @@ void AbbassyEditor::resized()
         // rechts: [Stil-Profil] [Klingen wie] [?] [Nähe zu deinem Sound]
         helpButton.setBounds (getWidth() - 176 - 34, 26, 30, 28);
         const int right = getWidth() - 176 - 34 - 18;
-        const int avail = right - 560;                       // Platz zwischen Reitern und dem "?"
+        const int avail = right - 790;                       // Platz zwischen Reitern und dem "?"
         const int tW = juce::jlimit (110, 196, (int) ((avail - 28) * 0.57f));
         const int pW = juce::jlimit (90, 150, avail - 28 - tW);
         targetBox.setBounds (right - tW, 28, tW, 28);
@@ -2157,6 +2378,10 @@ void AbbassyEditor::resized()
         autoResetButton.setBounds (a.removeFromTop (24));
         a.removeFromTop (2);
         freezeButton.setBounds (a.removeFromTop (24));
+        // Ideen & Vorschläge: unten links, füllt den Rest der Spalte
+        a.removeFromTop (14);
+        ideaArea = a.withTrimmedBottom (8);
+        ideaList.setBounds (ideaArea.withTrimmedTop (22));
     }
 
     // Mitte (Mix / Master)
@@ -2165,9 +2390,9 @@ void AbbassyEditor::resized()
         auto top = c.removeFromTop (34);
         resetButton.setBounds (top.removeFromRight (110).reduced (0, 4));
         top.removeFromRight (8);
+        sortChannelsButton.setBounds (top.removeFromRight (100).reduced (0, 4));
         channelView.setBounds (c);
-        helpView.setBounds (c.withTrimmedBottom (0));
-        helpCloseButton.setBounds (c.getRight() - 136, c.getY() + 10, 124, 28);
+        helpPanel.setBounds (getLocalBounds().withTrimmedTop (headerArea.getBottom()).reduced (14, 8));
         c = centerArea.reduced (14, 0);
         c.removeFromTop (34);
         c.removeFromBottom (162);
@@ -2179,21 +2404,18 @@ void AbbassyEditor::resized()
         auto c = rightArea.reduced (14, 0);
         auto head = c.removeFromTop (34);
         protocolButton.setBounds (head.removeFromRight (86).reduced (0, 5));
+        head.removeFromRight (6);
+        sortStepsButton.setBounds (head.removeFromRight (96).reduced (0, 5));
         c.removeFromBottom (12);
         addMixButton.setBounds (c.removeFromBottom (36).withTrimmedTop (0));
         c.removeFromBottom (10);
         protocolView.setBounds (c.withTrimmedBottom (-46).withTrimmedTop (0));
-        // oben "Nächste Schritte", unten "Ideen & Vorschläge", dazwischen eine Trennlinie zum Ziehen
-        const int minPart = 90;
-        ideaFrac = juce::jlimit (0.15f, 0.7f, ideaFrac);
-        int ideaH = juce::jlimit (minPart, std::max (minPart, c.getHeight() - minPart - 30), (int) (c.getHeight() * ideaFrac));
-        auto ideasBlock = c.removeFromBottom (ideaH + 22);      // Titel + Liste
-        auto splitRow = c.removeFromBottom (10);
         adviceList.setBounds (c);
-        splitIdeas.setBounds (splitRow);
-        ideaArea = ideasBlock;
-        ideaList.setBounds (ideasBlock.withTrimmedTop (22));
+        splitIdeas.setBounds (0, 0, 0, 0);
     }
+
+    for (auto* o : std::initializer_list<juce::Component*> { &refPanel, &voicePanel, &laborPanel })
+        o->setBounds (getLocalBounds().withTrimmedTop (headerArea.getBottom()));
 
     // Trennlinien zwischen den Bereichen
     splitLeft.setBounds (leftArea.getRight() - 3, headerArea.getBottom(), 7, getHeight() - headerArea.getBottom());

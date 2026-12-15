@@ -20,6 +20,8 @@ public:
     juce::File resolveSongPath (const std::string& stored) const;        // relativ zum Datenordner oder absolut; leer = nicht gefunden
     std::string storedSongPath (const juce::File& file) const;           // relativ, wenn die Datei im Datenordner liegt
     static juce::File copyIntoFolder (const juce::File& source, const juce::File& destDir);  // Kopie mit eindeutigem Namen
+    juce::File notesDirectory() const;                   // <Datenordner>/Notizen (lesbare Markdown-Dateien je Stil)
+    void exportMarkdown (int index) const;
     void reload();
 
     int size() const noexcept { return profiles.size(); }

@@ -38,3 +38,10 @@ Von Hand installieren (falls das Skript nicht läuft)
 
 Ohne FL Studio testen: "Abbassy Assistant.app" ist die eigenständige Version.
 (Rechtsklick > Öffnen. Dort wird nur das Audio-Eingangssignal analysiert.)
+
+
+NEU in 1.8.0
+- Reiter "Referenzen": Songs mit Zweck (Gesamt / Beat / Stimme), Vorher/Nachher-Paare, Notiz zum Stil, Instrument aus einer Referenz uebernehmen.
+- Reiter "Stimme" und "Labor". Das Fragezeichen oeffnet die Hilfe mit Suche.
+- Im Datenordner: "Meine Plugins.txt" (hier eigene Plugins eintragen, z. B. SSL) und der Ordner "Notizen".
+- Wichtig: Beide Plugins (Assistant und Connector) ersetzen.

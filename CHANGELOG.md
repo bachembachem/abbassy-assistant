@@ -3,6 +3,19 @@
 Schema: **Hauptversion.Neue Funktion.Fehlerkorrektur**, zum Beispiel 1.3.0 (neue Funktion) und 1.3.1 (nur Fehler behoben).
 Jede veröffentlichte Version steht unter *Releases* auf GitHub und bleibt dauerhaft zum Download erhalten.
 
+## 1.8.0
+Wichtig: Beide Plugins (Assistant und Connector) auf 1.8.0 aktualisieren.
+- "Ideen & Vorschläge" steht wieder unten links. Das Fenster ist mindestens 1280 x 780 groß, damit alle Reiter Platz haben.
+- Wichtigkeit: jede Karte trägt einen Marker (dringend / mittel / kann warten). "Sortieren" bei den Schritten: wichtigste zuerst oder Reihenfolge wie zuvor. Im Reiter Kanäle: wichtigste zuerst, wie im Mixer, "passt schon" zuerst. Die Wahl lässt sich als Standard merken.
+- Hilfe (?): Themenliste links, Suchfeld oben, Text rechts. Neue Themen zu allem, was in dieser Version dazukommt.
+- Werkzeug-Empfehlung: unter der Einstellung steht die Art des Werkzeugs (parametrischer EQ, dynamischer EQ, Kompressor mit Sidechain, Imager ...) und ein passendes Plugin aus deiner Liste. Die Liste entsteht aus einem Scan der VST3/AU-Ordner und der Textdatei "Meine Plugins.txt" im Datenordner (vorbefüllt mit deinen Plugins, frei ergänzbar, z. B. SSL).
+- Neuer Reiter **Referenzen**: Songs mit Zweck (Gesamt / Beat / Stimme), Art (Mix / Mastering), Lieblingsstern und Merkmal. Der Zweck steuert, wofür ein Song im Profil zählt: Beat-Songs nur für Tiefen und Rhythmus, Stimmen-Referenzen nur für die Stimmenanalyse, Lautheit und Dynamik bevorzugt aus Mastering-Referenzen.
+- Vorher/Nachher-Paare: dein Mix und die fertige Fassung vom Ingenieur. Der Assistant misst beide und leitet Master-Ideen ab (Lautheit, Spitze, Breite, Klang in vier Bereichen).
+- Stilnotiz: freier Text je Stil (Reiter Referenzen oder Doppelklick auf den Stil im Reiter Profile). Wird im Profil gespeichert und zusätzlich als lesbare Markdown-Datei in `Notizen/` (für Obsidian).
+- Instrument aus Referenz übernehmen: Klangfarbe und Dynamik eines Instruments (z. B. Klavier) aus einem Stem oder Song messen; der Connector vergleicht dein Instrument mit diesem Vorbild und nennt Werkzeug und Werte.
+- Neuer Reiter **Stimme**: Stimme gegen Mix. Erkennt, wenn die Stimme im Bereich 2 bis 5 kHz von anderen Spuren verdeckt wird, nennt die Konkurrenten (dynamischer EQ mit Sidechain von der Stimme) und vergleicht Präsenz, Glanz und Körper mit einer Stimmen-Referenz.
+- Neuer Reiter **Labor** (Test): Arrangement-Ideen nach festen Regeln aus der Lautstärke deines Songs mit Zeitmarke und Begründung (Aufbau vor lautem Einsatz, kurze Pause, Abwechslung in gleichförmigen Strecken).
+
 ## 1.7.0
 - Bereiche verschiebbar: Trennlinien zwischen Referenz-Player und Frequenzbild, zwischen Frequenzbild und Schritten, und zwischen "Nächste Schritte" und "Ideen & Vorschläge" (die Ideen stehen jetzt rechts unter den Schritten). Die Größen werden im Projekt gespeichert.
 - Kompressor-Einstellungen stehen in drei kurzen Zeilen, nichts bricht mehr mitten im Wert um.

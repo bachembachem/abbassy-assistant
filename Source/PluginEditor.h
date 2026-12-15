@@ -71,10 +71,18 @@ class ChannelContent : public juce::Component
 public:
     static constexpr int kRowH = 46;
     void setData (const std::vector<afg::ChannelInfo>& c, const std::array<uint8_t, afg::kHubSlots>& p,
-                  const std::array<std::string, afg::kHubSlots>& t)
+                  const std::array<std::string, afg::kHubSlots>& t, int sortMode = 0)
     {
         channels = c; problem = p; problemTool = t;
-        std::sort (channels.begin(), channels.end(), [] (const afg::ChannelInfo& a, const afg::ChannelInfo& b) { return a.lufs > b.lufs; });
+        auto prob = [this] (const afg::ChannelInfo& x) { return x.slot >= 0 && x.slot < afg::kHubSlots ? (int) problem[(size_t) x.slot] : 0; };
+        // 0 = wichtigste zuerst (Problemkanäle oben), 1 = wie im Mixer (Reihenfolge der Plätze), 2 = "passt schon" zuerst
+        std::stable_sort (channels.begin(), channels.end(), [&] (const afg::ChannelInfo& a, const afg::ChannelInfo& b)
+        {
+            if (sortMode == 1) return a.slot < b.slot;
+            if (sortMode == 2) { if ((prob (a) > 0) != (prob (b) > 0)) return prob (a) == 0; return a.lufs > b.lufs; }
+            if ((prob (a) > 0) != (prob (b) > 0)) return prob (a) > 0;
+            return a.lufs > b.lufs;
+        });
     }
     int neededHeight() const { return (int) channels.size() * kRowH + 4; }
     bool anyProblem() const { for (auto& c : channels) if (c.slot >= 0 && problem[(size_t) c.slot] > 0) return true; return false; }
@@ -91,7 +99,7 @@ class ChannelView : public juce::Component
 public:
     ChannelView();
     void setData (const std::vector<afg::ChannelInfo>& c, const afg::Snapshot& master, bool hubOk,
-                  const std::array<uint8_t, afg::kHubSlots>& problems, const std::array<std::string, afg::kHubSlots>& tools);
+                  const std::array<uint8_t, afg::kHubSlots>& problems, const std::array<std::string, afg::kHubSlots>& tools, int sortMode = 0);
     void animate();      // für das sanfte Pulsieren
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -198,6 +206,106 @@ private:
     juce::String signature;
 };
 
+
+
+//==============================================================================
+// Hilfe mit Themenliste und Suchfeld
+struct HelpTopic { juce::String title, body; };
+
+std::vector<HelpTopic> abbassyHelpTopics();
+
+class HelpPanel : public juce::Component, private juce::ListBoxModel
+{
+public:
+    HelpPanel();
+    void setTopics (std::vector<HelpTopic> t);
+    void focusSearch() { search.grabKeyboardFocus(); }
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+    std::function<void()> onClose;
+
+private:
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override;
+    void selectedRowsChanged (int row) override;
+    void applyFilter();
+
+    juce::TextEditor search, body;
+    juce::ListBox list { "helpTopics", this };
+    juce::TextButton closeButton { "Schliessen" };
+    std::vector<HelpTopic> topics;
+    std::vector<int> shown;
+};
+
+//==============================================================================
+// Ganzer Reiter mit einer Kartenliste (Stimme, Labor)
+class ListPanel : public juce::Component
+{
+public:
+    ListPanel();
+    void setHeader (const juce::String& title, const juce::String& info) { headerTitle = title; headerInfo = info; repaint(); }
+    void setStatus (const juce::String& s) { if (s != status) { status = s; repaint(); } }
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+    AdviceList list;
+
+private:
+    juce::String headerTitle, headerInfo, status;
+};
+
+//==============================================================================
+// Reiter "Referenzen": Notiz zum Stil, Referenzsongs mit Zweck, Vorher/Nachher, Instrumente aus Referenzen
+class ReferencesPanel : public juce::Component
+{
+public:
+    explicit ReferencesPanel (AbbassyProcessor& p);
+    void reload();                         // Listen und Notiz aus dem gewählten Profil neu laden
+    void flushNote();                      // Notiz speichern, falls geändert
+    void focusNote() { note.grabKeyboardFocus(); }
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+    void mouseDoubleClick (const juce::MouseEvent&) override {}
+
+    std::function<void (int purpose, int kind)> onAddSongs;
+    std::function<void()> onAddPair;
+    std::function<void()> onAddInstrument;
+    std::function<void (int songRow)> onListen;
+    std::function<void()> onChanged;
+    std::function<void (const juce::String&, const juce::String&, const juce::String&, std::function<void (juce::String)>)> onAskText;
+
+private:
+    class Model : public juce::ListBoxModel
+    {
+    public:
+        Model (ReferencesPanel& o, int k) : owner (o), kind (k) {}
+        int getNumRows() override;
+        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override;
+        void listBoxItemClicked (int row, const juce::MouseEvent& e) override;
+    private:
+        ReferencesPanel& owner;
+        int kind;   // 0 Songs, 1 Paare, 2 Instrumente
+    };
+
+    afg::Profile* profile() const;
+    void songMenu (int row);
+    void addMenu();
+    juce::String learnedText() const;
+
+    AbbassyProcessor& proc;
+    Model songModel { *this, 0 }, pairModel { *this, 1 }, instModel { *this, 2 };
+    juce::ListBox songList { "refSongs", &songModel }, pairList { "refPairs", &pairModel }, instList { "refInst", &instModel };
+    juce::TextEditor note;
+    juce::TextButton addButton { "Hinzufuegen" }, propsButton { "Eigenschaften..." }, listenButton { "Als B-Referenz laden" }, removeButton { "Entfernen" };
+    juce::TextButton addPairButton { "Paar" }, removePairButton { "Entfernen" };
+    juce::TextButton addInstButton { "Instrument" }, removeInstButton { "Entfernen" };
+    juce::TextButton notesFolderButton { "Notizen-Ordner zeigen" }, pluginsButton { "Meine Plugins bearbeiten" };
+    juce::Rectangle<int> learnedArea;
+    int instLabelY = 0;
+    bool noteDirty = false;
+    double noteChanged = 0.0;
+    friend class AbbassyEditor;
+};
+
 //==============================================================================
 class AbbassyEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -206,10 +314,12 @@ public:
     ~AbbassyEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
     // von den Listen-Modellen benutzt
     void profileRowSelected (int row);
+    void profileRowDoubleClicked (int row);
     void songRowSelected (int row);
     int numProfiles() const { return proc.profiles.size(); }
     juce::String profileRowText (int row) const;
@@ -217,7 +327,8 @@ public:
     juce::String songRowText (int row) const;
 
 private:
-    enum Tab { MixTab = 0, MasterTab = 1, ProfileTab = 2, ChannelTab = 3 };
+    enum Tab { MixTab = 0, MasterTab = 1, ProfileTab = 2, ChannelTab = 3, RefTab = 4, VoiceTab = 5, LaborTab = 6 };
+    static constexpr int kNumTabs = 7;
 
     class ProfileListModel : public juce::ListBoxModel
     {
@@ -226,6 +337,7 @@ private:
         int getNumRows() override { return editor.numProfiles(); }
         void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override;
         void selectedRowsChanged (int row) override { if (row >= 0) editor.profileRowSelected (row); }
+        void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override { editor.profileRowDoubleClicked (row); }
     private:
         AbbassyEditor& editor;
     };
@@ -260,7 +372,14 @@ private:
     void updateLoop();
     void askForText (const juce::String& title, const juce::String& message, const juce::String& initial,
                      const juce::String& okText, std::function<void (juce::String)> onOk);
-    void addSongFiles (const juce::Array<juce::File>& files);
+    void addSongFiles (const juce::Array<juce::File>& files, int purpose = 0, int kind = 0);
+    void measureInto (const juce::Array<juce::File>& files, std::function<void (afg::Profile&, int, const juce::File&, const afg::Snapshot&)> store);
+    void chooseSongs (int purpose, int kind);
+    void addPair();
+    void addInstrument();
+    void sortMenu (bool channelsList);
+    void updateOverlays();
+    void refreshPluginInfo();
     void addCurrentMix();
     void learnReject (const afg::Advice& a);
     void markDone (const afg::Advice& a);
@@ -293,7 +412,7 @@ private:
     int ticks = 0, frameCount = 0;
 
     // Kopfzeile
-    juce::TextButton tabButtons[4];
+    juce::TextButton tabButtons[kNumTabs];
     juce::ComboBox profileBox, targetBox;
 
     // Mitte
@@ -315,14 +434,20 @@ public:
     double appearAfterSeconds = 12.0;   // (Tests setzen 0)
 private:
     std::vector<afg::Advice> frozenOutput;
+    std::vector<afg::Advice> laborCache;
+    int laborEnvSeconds = 0;
     std::vector<afg::Advice> stabilise (const std::vector<afg::Advice>& incoming);
     juce::ToggleButton autoResetButton { "Beim Start von vorn messen" };
 
     // Rechts
     AdviceList adviceList, ideaList;
     ProtocolView protocolView { proc };
-    juce::TextEditor helpView;
-    juce::TextButton helpButton { "?" }, protocolButton { "Protokoll" }, helpCloseButton { "Close" };
+    HelpPanel helpPanel;
+    ReferencesPanel refPanel { proc };
+    ListPanel voicePanel, laborPanel;
+    juce::TextButton sortStepsButton { "Sortieren" }, sortChannelsButton { "Sortieren" };
+    std::unique_ptr<juce::FileChooser> chooser2;
+    juce::TextButton helpButton { "?" }, protocolButton { "Protokoll" };
     juce::TextButton addMixButton { "Song ins Profil aufnehmen" };
 
     // Links: Referenz-Player
