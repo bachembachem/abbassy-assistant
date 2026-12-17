@@ -553,3 +553,132 @@ void ReferencesPanel::resized()
     instList.setBounds (c3);
     instLabelY = instList.getY() - 22;
 }
+
+//==============================================================================
+SimulationPanel::SimulationPanel (AbbassyProcessor& p) : proc (p)
+{
+    setOpaque (true);
+    for (int i = 0; i < afg::kNumDevices; ++i)
+    {
+        auto& b = deviceButtons[i];
+        b.setButtonText (juce::String::fromUTF8 (afg::deviceInfo (i).name));
+        b.setClickingTogglesState (false);
+        b.onClick = [this, i]
+        {
+            device = i;
+            if (proc.simDevice.load() >= 0)
+                proc.simDevice.store (i);
+            refreshState();
+            recompute();
+        };
+        addAndMakeVisible (b);
+    }
+    listenButton.setButtonText (juce::String::fromUTF8 ("Probehören"));
+    listenButton.setClickingTogglesState (false);
+    listenButton.onClick = [this]
+    {
+        proc.simDevice.store (proc.simDevice.load() >= 0 ? -1 : device);
+        refreshState();
+    };
+    addAndMakeVisible (listenButton);
+    refreshState();
+}
+
+void SimulationPanel::refreshState()
+{
+    for (int i = 0; i < afg::kNumDevices; ++i)
+        deviceButtons[i].setToggleState (i == device, juce::dontSendNotification);
+    listenButton.setToggleState (proc.simDevice.load() >= 0, juce::dontSendNotification);
+    listenButton.setButtonText (juce::String::fromUTF8 (proc.simDevice.load() >= 0 ? "Probehören AUS schalten" : "Probehören EIN"));
+    repaint();
+}
+
+void SimulationPanel::recompute()
+{
+    result = afg::simulateDevice (snap, device);
+    repaint();
+}
+
+void SimulationPanel::resized()
+{
+    auto r = getLocalBounds().reduced (20, 0);
+    r.removeFromTop (34);
+    r.removeFromTop (46);                     // Erklärtext
+    auto row = r.removeFromTop (34);
+    const int w = std::max (70, std::min (150, (row.getWidth() - 6 * afg::kNumDevices) / (afg::kNumDevices + 1)));
+    for (int i = 0; i < afg::kNumDevices; ++i)
+    {
+        deviceButtons[i].setBounds (row.removeFromLeft (w));
+        row.removeFromLeft (6);
+    }
+    listenButton.setBounds (row.removeFromLeft (std::min (row.getWidth(), 190)));
+    r.removeFromTop (30);                     // Warnzeile
+    chartArea = r.removeFromTop (std::max (80, r.getHeight() / 2)).reduced (0, 4);
+    notesArea = r.reduced (0, 4);
+}
+
+void SimulationPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (bg);
+    auto r = getLocalBounds().reduced (20, 0);
+    g.setColour (text);
+    g.setFont (font (16.0f, true));
+    g.drawText (juce::String::fromUTF8 ("SIMULATION: SO KLINGT DEIN MIX AUF ANDEREN GERÄTEN"), r.removeFromTop (34), juce::Justification::centredLeft);
+    g.setColour (textSoft);
+    g.setFont (font (12.5f));
+    g.drawFittedText (juce::String::fromUTF8 ("Die Vorhersage rechnet aus deiner Messung (Master), was bei dem Gerät leiser wird oder fehlt. Dein Ton wird dabei nicht verändert. "
+                                              "Die Geräte sind typische Näherungen, keine Messung deines echten Autos oder deiner Box."),
+                      r.removeFromTop (46), juce::Justification::topLeft, 3);
+    // Warnzeile
+    const bool on = proc.simDevice.load() >= 0;
+    auto warn = juce::Rectangle<int> (20, 34 + 46 + 34, getWidth() - 40, 30);
+    g.setFont (font (13.0f, true));
+    g.setColour (on ? bad : dim);
+    g.drawFittedText (juce::String::fromUTF8 (on ? "ACHTUNG: Probehören ist an. Der Ton wird verändert. VOR DEM EXPORT AUSSCHALTEN!"
+                                                 : "Probehören ist aus (Standard). Es verändert den Ton nur, solange es an ist."),
+                      warn, juce::Justification::centredLeft, 2);
+
+    if (! result.valid)
+    {
+        g.setColour (dim);
+        g.setFont (font (13.0f));
+        g.drawFittedText (juce::String::fromUTF8 ("Noch keine Messung. Spiele den Song im Master ab (Abbassy Assistant am Ende der Master-Kette)."),
+                          chartArea.reduced (0, 20), juce::Justification::centredTop, 2);
+        return;
+    }
+    // Balkendiagramm: Änderung je Band in dB
+    g.setColour (panelDark);
+    g.fillRoundedRectangle (chartArea.toFloat(), 6.0f);
+    auto c = chartArea.reduced (10, 18);
+    const float range = 20.0f;
+    const float zeroY = (float) c.getCentreY();
+    g.setColour (line);
+    g.drawHorizontalLine ((int) zeroY, (float) c.getX(), (float) c.getRight());
+    g.setColour (dim);
+    g.setFont (font (10.5f));
+    g.drawText (juce::String::fromUTF8 ("Änderung je Frequenz in dB (nach oben lauter, nach unten leiser)"), chartArea.getX() + 10, chartArea.getY() + 2, chartArea.getWidth() - 20, 14, juce::Justification::left);
+    const float bw = (float) c.getWidth() / (float) afg::kNumBands;
+    for (int b = 0; b < afg::kNumBands; ++b)
+    {
+        const float v = std::clamp (result.changeDb[(size_t) b], -range, range);
+        const float h = std::abs (v) / range * ((float) c.getHeight() * 0.5f);
+        g.setColour (v < -6.0f ? bad : v > 3.0f ? teal : accent);
+        g.fillRect (juce::Rectangle<float> ((float) c.getX() + b * bw + 1.0f, v >= 0 ? zeroY - h : zeroY, bw - 2.0f, std::max (1.0f, h)));
+        if (b % 4 == 0)
+        {
+            const int f = (int) std::lround (afg::kBandCenters[b]);
+            g.setColour (dim);
+            g.drawText (f >= 1000 ? juce::String (f / 1000.0, 1) + "k" : juce::String (f), (int) ((float) c.getX() + b * bw - 10), c.getBottom() + 2, 40, 12, juce::Justification::left);
+        }
+    }
+    // Aussagen
+    g.setColour (text);
+    g.setFont (font (13.0f));
+    juce::AttributedString s;
+    s.setWordWrap (juce::AttributedString::byWord);
+    for (auto& n : result.notes)
+        s.append (juce::String::fromUTF8 (("• " + n + "\n\n").c_str()), font (13.0f), text);
+    juce::TextLayout tl;
+    tl.createLayout (s, (float) notesArea.getWidth());
+    tl.draw (g, notesArea.toFloat());
+}

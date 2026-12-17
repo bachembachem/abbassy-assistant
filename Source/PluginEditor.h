@@ -238,6 +238,28 @@ private:
 };
 
 //==============================================================================
+// Reiter "Simulation" (unter Master): Vorhersage je Gerät (nur Anzeige) und Probehören (nur zum Hören)
+class SimulationPanel : public juce::Component
+{
+public:
+    explicit SimulationPanel (AbbassyProcessor& p);
+    void setSnapshot (const afg::Snapshot& s) { snap = s; recompute(); }
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+    void refreshState();                   // Knopfzustand aus dem Prozessor holen
+
+private:
+    void recompute();
+    AbbassyProcessor& proc;
+    afg::Snapshot snap;
+    afg::SimResult result;
+    int device = 1;
+    juce::TextButton deviceButtons[afg::kNumDevices];
+    juce::TextButton listenButton;
+    juce::Rectangle<int> chartArea, notesArea;
+};
+
+//==============================================================================
 // Ganzer Reiter mit einer Kartenliste (Stimme, Labor)
 class ListPanel : public juce::Component
 {
@@ -327,8 +349,8 @@ public:
     juce::String songRowText (int row) const;
 
 private:
-    enum Tab { MixTab = 0, MasterTab = 1, ProfileTab = 2, ChannelTab = 3, RefTab = 4, VoiceTab = 5, LaborTab = 6 };
-    static constexpr int kNumTabs = 7;
+    enum Tab { MixTab = 0, MasterTab = 1, ProfileTab = 2, ChannelTab = 3, RefTab = 4, VoiceTab = 5, LaborTab = 6, SimTab = 7 };
+    static constexpr int kNumTabs = 8;
 
     class ProfileListModel : public juce::ListBoxModel
     {
@@ -412,7 +434,10 @@ private:
     int ticks = 0, frameCount = 0;
 
     // Kopfzeile
-    juce::TextButton tabButtons[kNumTabs];
+    juce::TextButton tabButtons[kNumTabs];     // Unterreiter (zweite Zeile): nur die der aktiven Gruppe sind sichtbar
+    juce::TextButton mainButtons[5];           // Hauptreiter: Mix, Master, Profile, Kanäle, Labor
+    static int groupOf (int tab);              // 0 Mix(+Stimme), 1 Master(+Simulation), 2 Profile(+Referenzen), 3 Kanäle, 4 Labor
+    static std::vector<int> tabsOfGroup (int group);
     juce::ComboBox profileBox, targetBox;
 
     // Mitte
@@ -445,6 +470,7 @@ private:
     HelpPanel helpPanel;
     ReferencesPanel refPanel { proc };
     ListPanel voicePanel, laborPanel;
+    SimulationPanel simPanel { proc };
     juce::TextButton sortStepsButton { "Sortieren" }, sortChannelsButton { "Sortieren" };
     std::unique_ptr<juce::FileChooser> chooser2;
     juce::TextButton helpButton { "?" }, protocolButton { "Protokoll" };

@@ -188,6 +188,7 @@ bool AbbassyProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void AbbassyProcessor::prepareToPlay (double sampleRate, int)
 {
+    simFilter.prepare (sampleRate);
     hostRate = sampleRate;
     hostSampleRate = sampleRate;
     abMix.reset (sampleRate, 0.02);
@@ -282,6 +283,14 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     liveTap.push (buffer.getReadPointer (0), buffer.getReadPointer (nch > 1 ? 1 : 0), n);
 
     processReference (buffer);
+
+    // Probehören: Klangfärbung eines Geräts, nur zum Hören (Messung oben ist davon unberührt)
+    {
+        const int dev = simDevice.load();
+        simFilter.setDevice (dev);
+        if (dev >= 0)
+            simFilter.process (buffer.getWritePointer (0), buffer.getWritePointer (nch > 1 ? 1 : 0), n);
+    }
 }
 
 void AbbassyProcessor::processReference (juce::AudioBuffer<float>& buffer)

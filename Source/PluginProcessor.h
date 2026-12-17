@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/Simulation.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <array>
@@ -59,6 +60,8 @@ public:
     std::atomic<bool> freezeAdvice { false };     // Vorschläge einfrieren
     // Sortierung: Schritte 0 = Reihenfolge wie zuvor, 1 = wichtigste zuerst; Kanäle 0 = wichtigste zuerst, 1 = wie im Mixer, 2 = "passt schon" zuerst
     std::atomic<int> sortSteps { 1 }, sortChannels { 0 };
+    // Simulation (Probehören): -1 = aus. Wird bewusst NICHT im Projekt gespeichert, damit sie nie versehentlich an bleibt.
+    std::atomic<int> simDevice { -1 };
     void saveSortDefaults() const;                // als Standard für neue Projekte merken
 
     // Plugin-Liste (Ordner-Scan plus "Meine Plugins.txt" im Datenordner) für die Werkzeug-Empfehlungen
@@ -171,4 +174,5 @@ private:
     juce::File pendingStateRefFile;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AbbassyProcessor)
+    afg::DeviceFilter simFilter;
 };

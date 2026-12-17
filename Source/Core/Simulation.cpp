@@ -122,7 +122,7 @@ SimResult simulateDevice (const Snapshot& mix, int device)
 
     const std::string name = kInfo[r.device].name;
     if (r.lowLossDb < -6.0f)
-        r.notes.push_back ("Auf " + name + " fehlt der Bass: unter 120 Hz etwa " + num1 (r.lowLossDb) + " dB leiser im Verhältnis zu den Mitten. Wenn der Bass auch auf diesem Gerät tragen soll, sorge für Anteile bei 200 bis 500 Hz (Obertöne von Bass und 808).");
+        r.notes.push_back ("Auf " + name + " fehlt der Bass: unter 120 Hz " + (r.lowLossDb < -30.0f ? std::string ("über 30") : "etwa " + num1 (r.lowLossDb)) + " dB leiser im Verhältnis zu den Mitten. Wenn der Bass auch auf diesem Gerät tragen soll, sorge für Anteile bei 200 bis 500 Hz (Obertöne von Bass und 808).");
     else if (r.lowLossDb > 3.0f)
         r.notes.push_back ("Auf " + name + " wird der Bass etwa " + num1 (r.lowLossDb) + " dB lauter im Verhältnis zu den Mitten. Wenn er dort schon dröhnt, kann er auf anderen Geräten zu dünn wirken, prüfe beides.");
     if (r.highLossDb < -4.0f)

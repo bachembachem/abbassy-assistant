@@ -406,17 +406,26 @@ int main (int argc, char** argv)
         {
             for (int i = 0; i < ed->getNumChildComponents(); ++i)
                 if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
-                    if (tb->getButtonText() == txt && tb->isVisible()) { tb->triggerClick(); return true; }
+                    if (tb->getButtonText() == txt && tb->isVisible()) { tb->triggerClick(); pump (250); return true; }
+            std::printf ("  (Knopf '%s' nicht gefunden; sichtbar:", txt.toRawUTF8());
+            for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
+                    if (tb->isVisible() && tb->getY() < 100) std::printf (" [%s]", tb->getButtonText().toRawUTF8());
+            std::printf (")\n");
             return false;
         };
         check (click ("Mix"), "Reiter Mix");
         shot ("ui18_mix.png");
-        check (click ("Referenzen"), "Reiter Referenzen");
+        check (click ("Profile"), "Hauptreiter Profile"); check (click ("Referenzen"), "Reiter Referenzen");
         shot ("ui18_referenzen.png");
-        check (click ("Stimme"), "Reiter Stimme");
+        check (click ("Mix"), "Hauptreiter Mix"); check (click ("Stimme"), "Reiter Stimme");
         shot ("ui18_stimme.png");
         check (click ("Labor"), "Reiter Labor");
         shot ("ui18_labor.png");
+        check (click ("Master"), "Hauptreiter Master"); check (click ("Simulation"), "Reiter Simulation");
+        pump (3000);
+        shot ("ui19_simulation.png");
+        check (proc.simDevice.load() == -1, "Probehoeren ist standardmaessig aus");
         check (click ("Profile"), "Reiter Profile");
         check (click ("Mix"), "zurueck zu Mix");
         check (click ("?"), "Hilfe oeffnen");
@@ -482,7 +491,7 @@ int main (int argc, char** argv)
             {
                 for (int i = 0; i < ed->getNumChildComponents(); ++i)
                     if (auto* tb = dynamic_cast<juce::TextButton*> (ed->getChildComponent (i)))
-                        if (tb->getButtonText() == txt && tb->isVisible()) { tb->triggerClick(); return true; }
+                        if (tb->getButtonText() == txt && tb->isVisible()) { tb->triggerClick(); pump (250); return true; }
                 return false;
             };
             for (int i = 0; i < ed->getNumChildComponents(); ++i)

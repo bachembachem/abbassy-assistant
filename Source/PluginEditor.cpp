@@ -779,10 +779,10 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
 {
     setLookAndFeel (&look);
     setResizable (true, true);
-    setResizeLimits (1280, 780, 1900, 1200);
+    setResizeLimits (1000, 640, 1900, 1200);
 
     // --- Reiter -------------------------------------------------------------------------------
-    const char* tabNames[kNumTabs] = { "Mix", "Master", "Profile", "Kan\u00e4le", "Referenzen", "Stimme", "Labor" };
+    const char* tabNames[kNumTabs] = { "Mix", "Master", "Profile", "Kan\u00e4le", "Referenzen", "Stimme", "Labor", "Simulation" };
     for (int i = 0; i < kNumTabs; ++i)
     {
         auto& b = tabButtons[i];
@@ -793,6 +793,26 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
         addAndMakeVisible (b);
     }
     tabButtons[juce::jlimit (0, kNumTabs - 1, proc.activeTab)].setToggleState (true, juce::dontSendNotification);
+    {
+        const char* mainNames[5] = { "Mix", "Master", "Profile", "Kan\u00e4le", "Labor" };
+        for (int g = 0; g < 5; ++g)
+        {
+            auto& b = mainButtons[g];
+            b.setButtonText (juce::String::fromUTF8 (mainNames[g]));
+            b.setClickingTogglesState (false);
+            b.onClick = [this, g]
+            {
+                const auto t = tabsOfGroup (g);
+                if (groupOf (proc.activeTab) != g)
+                {
+                    for (int i = 0; i < kNumTabs; ++i)
+                        tabButtons[i].setToggleState (i == t.front(), juce::dontSendNotification);
+                    setTab (t.front());
+                }
+            };
+            addAndMakeVisible (b);
+        }
+    }
 
     addAndMakeVisible (profileBox);
     addAndMakeVisible (targetBox);
@@ -864,6 +884,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     addChildComponent (refPanel);
     addChildComponent (voicePanel);
     addChildComponent (laborPanel);
+    addChildComponent (simPanel);
     voicePanel.setHeader (juce::String::fromUTF8 ("STIMME GEGEN MIX"),
                           juce::String::fromUTF8 ("Prüft laufend, wie die Stimme im Mix sitzt: Wird sie von anderen Spuren verdeckt? Fehlt Präsenz oder Glanz gegenüber deiner Stimmen-Referenz? "
                                                   "Dafür braucht die Stimmenspur einen Abbassy Connector mit der Rolle Stimme. Eine Stimmen-Referenz legst du im Reiter Referenzen an (Zweck: Stimme)."));
@@ -1183,6 +1204,30 @@ void AbbassyEditor::rebuildTargetBox()
 }
 
 //==============================================================================
+int AbbassyEditor::groupOf (int tab)
+{
+    switch (tab)
+    {
+        case MixTab: case VoiceTab: return 0;
+        case MasterTab: case SimTab: return 1;
+        case ProfileTab: case RefTab: return 2;
+        case ChannelTab: return 3;
+        default: return 4;
+    }
+}
+
+std::vector<int> AbbassyEditor::tabsOfGroup (int group)
+{
+    switch (group)
+    {
+        case 0: return { MixTab, VoiceTab };
+        case 1: return { MasterTab, SimTab };
+        case 2: return { ProfileTab, RefTab };
+        case 3: return { ChannelTab };
+        default: return { LaborTab };
+    }
+}
+
 void AbbassyEditor::setTab (int tab)
 {
     proc.activeTab = tab;
@@ -1194,6 +1239,18 @@ void AbbassyEditor::setTab (int tab)
 
 void AbbassyEditor::updateTabVisibility()
 {
+    {
+        const int grp = groupOf (proc.activeTab);
+        const auto members = tabsOfGroup (grp);
+        for (int g = 0; g < 5; ++g)
+            mainButtons[g].setToggleState (g == grp, juce::dontSendNotification);
+        for (int i = 0; i < kNumTabs; ++i)
+        {
+            const bool in = std::find (members.begin(), members.end(), i) != members.end() && members.size() > 1;
+            tabButtons[i].setVisible (in);
+            tabButtons[i].setToggleState (i == proc.activeTab, juce::dontSendNotification);
+        }
+    }
     const bool profile = proc.activeTab == ProfileTab;
     const bool channelsTab = proc.activeTab == ChannelTab;
     spectrum.setVisible (! profile && ! channelsTab);
@@ -1232,6 +1289,7 @@ void AbbassyEditor::updateOverlays()
     refPanel.setVisible (tab == RefTab);
     voicePanel.setVisible (tab == VoiceTab);
     laborPanel.setVisible (tab == LaborTab);
+    simPanel.setVisible (tab == SimTab);
     const bool overlay = tab >= RefTab;
     if (overlay)
     {
@@ -1241,6 +1299,7 @@ void AbbassyEditor::updateOverlays()
     if (tab == RefTab) { refPanel.reload(); refPanel.toFront (false); }
     if (tab == VoiceTab) voicePanel.toFront (false);
     if (tab == LaborTab) laborPanel.toFront (false);
+    if (tab == SimTab) { simPanel.refreshState(); simPanel.toFront (false); }
     if (helpPanel.isVisible()) helpPanel.toFront (false);
     resized();
 }
@@ -1914,6 +1973,8 @@ void AbbassyEditor::refresh()
 {
     ++ticks;
     snap = proc.getSnapshot();
+    if (simPanel.isVisible() && snap.valid && ticks % 10 == 0)
+        simPanel.setSnapshot (snap);
     target = proc.currentTarget();
     channels = proc.getChannels();
     const int pi = currentProfileIndex();
@@ -2319,7 +2380,7 @@ void AbbassyEditor::paintOverChildren (juce::Graphics& g)
 void AbbassyEditor::resized()
 {
     auto r = getLocalBounds();
-    headerArea = r.removeFromTop (64);
+    headerArea = r.removeFromTop (94);
     leftW = juce::jlimit (220, 420, leftW);
     rightW = juce::jlimit (280, 560, rightW);
     leftArea = r.removeFromLeft (leftW);
@@ -2329,16 +2390,27 @@ void AbbassyEditor::resized()
     // Kopfzeile
     {
         int x = 250;
-        const int widths[kNumTabs] = { 54, 68, 66, 66, 90, 66, 58 };
-        for (int i = 0; i < kNumTabs; ++i)
+        const int mw[5] = { 54, 68, 66, 66, 58 };
+        for (int g = 0; g < 5; ++g)
         {
-            tabButtons[i].setBounds (x, 16, widths[i], 32);
-            x += widths[i] + 6;
+            mainButtons[g].setBounds (x, 16, mw[g], 32);
+            x += mw[g] + 6;
         }
+        // Unterreiter: zweite Zeile unter den Hauptreitern
+        {
+            int sx = 250;
+            const int sw[kNumTabs] = { 60, 76, 70, 70, 90, 66, 60, 84 };
+            for (auto t : tabsOfGroup (groupOf (proc.activeTab)))
+            {
+                tabButtons[t].setBounds (sx, 64, sw[t], 26);
+                sx += sw[t] + 6;
+            }
+        }
+        const int mainEnd = x;
         // rechts: [Stil-Profil] [Klingen wie] [?] [Nähe zu deinem Sound]
         helpButton.setBounds (getWidth() - 176 - 34, 26, 30, 28);
         const int right = getWidth() - 176 - 34 - 18;
-        const int avail = right - 790;                       // Platz zwischen Reitern und dem "?"
+        const int avail = right - mainEnd - 8;                       // Platz zwischen Reitern und dem "?"
         const int tW = juce::jlimit (110, 196, (int) ((avail - 28) * 0.57f));
         const int pW = juce::jlimit (90, 150, avail - 28 - tW);
         targetBox.setBounds (right - tW, 28, tW, 28);
@@ -2414,7 +2486,7 @@ void AbbassyEditor::resized()
         splitIdeas.setBounds (0, 0, 0, 0);
     }
 
-    for (auto* o : std::initializer_list<juce::Component*> { &refPanel, &voicePanel, &laborPanel })
+    for (auto* o : std::initializer_list<juce::Component*> { &refPanel, &voicePanel, &laborPanel, &simPanel })
         o->setBounds (getLocalBounds().withTrimmedTop (headerArea.getBottom()));
 
     // Trennlinien zwischen den Bereichen
