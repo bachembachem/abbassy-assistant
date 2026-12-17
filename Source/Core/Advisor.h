@@ -83,6 +83,9 @@ void adviseVoice (Report& rep, const Snapshot& master, const std::vector<Channel
 // Was bei deinen Vorher/Nachher-Paaren gelernt wurde, als Master-Ideen
 void advisePairs (Report& rep, const Snapshot& master, const Profile* profile);
 
+// Phase, Mono-Kompatibilität, Übersteuern und "Summe füllt sich voll" (Master plus Kanäle)
+void advisePhase (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels);
+
 // Labor: Arrangement-Ideen nach festen Regeln aus der Lautstärke-Hüllkurve des Songs (ein Wert je Sekunde)
 struct LaborIdea { float timeSec = 0; std::string title, why; };
 std::vector<LaborIdea> laborIdeas (const std::vector<float>& envelopeDb, int voiceActiveFlagsEverySec = 0, const std::vector<float>* voiceDb = nullptr);

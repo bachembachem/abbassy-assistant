@@ -141,6 +141,7 @@ void Analyzer::reset()
     subE.clear(); momPower.clear(); stPower.clear();
 
     samplePeak = truePeak = 0.0f;
+    clipCount = 0; inClip[0] = inClip[1] = false;
     for (auto& h : tpHist) for (auto& v : h) v = 0.0f;
     tpPos[0] = tpPos[1] = 0;
     sumLR = sumLL = sumRR = 0.0;
@@ -179,6 +180,12 @@ void Analyzer::process (const float* l, const float* r, int numSamples)
         samplePeak = std::max (samplePeak, std::max (std::fabs (xl), std::fabs (xr)));
         updateTruePeak (0, xl);
         updateTruePeak (1, xr);
+        {
+            const bool c0 = std::fabs (xl) >= 0.999f, c1 = std::fabs (xr) >= 0.999f;
+            if (c0 && ! inClip[0]) ++clipCount;
+            if (c1 && ! inClip[1]) ++clipCount;
+            inClip[0] = c0; inClip[1] = c1;
+        }
         sumLR += (double) xl * xr;
         sumLL += (double) xl * xl;
         sumRR += (double) xr * xr;
@@ -339,6 +346,7 @@ Snapshot Analyzer::snapshot (double windowSec) const
     }
 
     const double den = std::sqrt (sumLL * sumRR);
+    s.clipCount = (int) std::min<long> (clipCount, 1000000);
     s.correlation = den > 0.0 ? (float) (sumLR / den) : 1.0f;
     s.samplePeakDb = samplePeak > 0.0f ? 20.0f * std::log10 (samplePeak) : -100.0f;
 

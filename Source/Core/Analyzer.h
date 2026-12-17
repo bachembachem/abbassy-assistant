@@ -40,6 +40,7 @@ struct Snapshot
     float widthPct = 0.0f;            // 0 = Mono, 100 = unkorreliert, >100 = gegenphasig
     float correlation = 1.0f;
     float lowWidthPct = 0.0f;         // Breite unter ~110 Hz
+    int clipCount = 0;                // Anzahl Stellen mit Vollaussteuerung (Übersteuern) seit dem Zurücksetzen
 
     float plr() const { return truePeakDb - lufs; }
 };
@@ -122,5 +123,7 @@ private:
     int tpPos[2] { 0, 0 };
     float tpCoef[3][16] {};
     double sumLR = 0.0, sumLL = 0.0, sumRR = 0.0;
+    long clipCount = 0;
+    bool inClip[2] { false, false };
 };
 } // namespace afg

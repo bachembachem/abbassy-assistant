@@ -96,6 +96,9 @@ public:
                         info.bandDbLong = snapLong.bandDb;
                         info.liveDb = snap.liveBandDb;
                         info.trimDb = owner.trimDb.load();
+                        info.correlation = snapLong.correlation;
+                        info.clipCount = snapLong.clipCount;
+                        info.bandWidth = snapLong.bandWidth;
                         info.heartbeatMs = afg::Hub::nowMs();
                         hub.publish (slot, info);
                     }

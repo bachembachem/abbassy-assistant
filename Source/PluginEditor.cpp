@@ -2078,6 +2078,7 @@ afg::Report AbbassyEditor::buildReport (const afg::Snapshot& sn, const std::vect
         afg::adviseEffects (rep, sn, chs, prof, bpm);
         afg::adviseVoice (rep, sn, chs, timelines, prof);
         afg::advisePairs (rep, sn, prof);
+        afg::advisePhase (rep, sn, chs);
         afg::finishReport (rep);
     }
     return rep;

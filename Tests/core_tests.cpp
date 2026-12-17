@@ -491,6 +491,46 @@ int main()
         CHECK (rep2.advice[0].headline.find ("absenken") != std::string::npos, "High-Shelf -2,0 dB heisst absenken");
     }
 
+
+    // 1.9: Phase, Mono, Übersteuern, Summe
+    {
+        afg::Snapshot m; m.valid = true; m.durationSec = 100; m.lufs = -12; m.correlation = 0.5f; m.lowWidthPct = 40.0f;
+        for (int b = 0; b < afg::kNumBands; ++b) { m.bandDb[(size_t) b] = -40.0f; m.bandWidth[(size_t) b] = b < 9 ? 0.6f : 0.3f; }
+        afg::Report rep; rep.enoughData = true;
+        std::vector<afg::ChannelInfo> chs;
+        for (int i = 0; i < 2; ++i)
+        {
+            afg::ChannelInfo c; c.role = i == 0 ? afg::RoleKick : afg::RoleBass; c.slot = i; c.durationLong = 60; c.lufsLong = -20; c.valid = 1;
+            c.bandDbLong = afg::makeBandArray (-50.0f);
+            for (int b = 2; b <= 8; ++b) c.bandDbLong[(size_t) b] = -36.0f;      // starker Bass in beiden
+            c.correlation = i == 1 ? -0.4f : 0.9f;
+            c.clipCount = i == 0 ? 5 : 0;
+            chs.push_back (c);
+        }
+        for (int b = 2; b <= 8; ++b) m.bandDb[(size_t) b] = -50.0f;              // Master hat dort viel weniger (Auslöschung)
+        afg::advisePhase (rep, m, chs);
+        bool monoBass = false, phaseCh = false, clip = false, phaseLow = false;
+        for (auto& a : rep.advice)
+        {
+            if (a.id == "mono:bass") monoBass = true;
+            if (a.id == "phase:ch:1") phaseCh = true;
+            if (a.id == "dist:ch:0") clip = true;
+            if (a.id == "phase:low") phaseLow = true;
+        }
+        CHECK (monoBass, "Mono-Verlust im Bass wird gemeldet");
+        CHECK (phaseCh, "gegenphasiger Kanal wird gemeldet");
+        CHECK (clip, "Übersteuern wird gemeldet");
+        CHECK (phaseLow, "Auslöschung im Bass wird gemeldet");
+        // Zähler für Vollaussteuerung
+        afg::Analyzer an; an.prepare (48000.0);
+        std::vector<float> x (48000, 0.1f);
+        for (int i = 1000; i < 1010; ++i) x[(size_t) i] = 1.0f;
+        for (int i = 5000; i < 5004; ++i) x[(size_t) i] = 1.0f;
+        for (size_t pos = 0; pos < x.size(); pos += 480) an.process (x.data() + pos, x.data() + pos, 480);
+        CHECK (an.snapshot().clipCount == 4, "Analyzer zählt zwei Stellen je Kanal (links und rechts)");
+        // Kanalnamen: ohne Namen wird nummeriert
+    }
+
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");
     return failures == 0 ? 0 : 1;
 }

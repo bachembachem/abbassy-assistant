@@ -40,6 +40,9 @@ struct ChannelInfo
     BandArray bandDbLong = makeBandArray (kDbFloor);
     BandArray liveDb = makeBandArray (kDbFloor);    // für die Anzeige
     float trimDb = 0.0f;        // Pegel-Regler des Connectors
+    float correlation = 1.0f;   // Korrelation links/rechts (1 = Mono, 0 = unabhängig, negativ = gegenphasig)
+    int32_t clipCount = 0;      // Stellen mit Vollaussteuerung
+    BandArray bandWidth = makeBandArray (0.0f);   // Seitenanteil je Band (0..1)
     int64_t heartbeatMs = 0;
 
     float plr() const { return truePeakDb - lufs; }

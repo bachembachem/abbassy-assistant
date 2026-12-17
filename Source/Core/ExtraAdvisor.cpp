@@ -263,6 +263,166 @@ void advisePairs (Report& rep, const Snapshot& master, const Profile* profile)
     }
 }
 
+
+namespace
+{
+std::string chanName (const ChannelInfo& c)
+{
+    const std::string rn = roleName (c.role);
+    if (c.label[0] == 0)
+        return rn;
+    const std::string lb = c.label;
+    return lb.rfind (rn, 0) == 0 ? lb : rn + " \"" + lb + "\"";
+}
+std::string hz (float f)
+{
+    if (f >= 1000.0f) return fmt (f / 1000.0f, 1) + " kHz";
+    return std::to_string ((int) std::lround (f)) + " Hz";
+}
+} // namespace
+
+void advisePhase (Report& rep, const Snapshot& master, const std::vector<ChannelInfo>& channels)
+{
+    if (! master.valid || ! rep.enoughData)
+        return;
+
+    // --- Mono-Kompatibilität des Masters (Handy, Strandbox, Mono-PA): was vom Seitenanteil verloren geht -------------
+    auto monoLoss = [&] (int b) { return 10.0f * std::log10 (std::max (1e-3f, 1.0f - std::clamp (master.bandWidth[(size_t) b], 0.0f, 0.999f))); };
+    float lowLoss = 0.0f, midLoss = 0.0f;
+    int worstLow = 0;
+    for (int b = 0; b <= 8; ++b)       // 25 bis 125 Hz
+        if (monoLoss (b) < lowLoss) { lowLoss = monoLoss (b); worstLow = b; }
+    for (int b = kNormLo; b <= kNormHi; ++b)
+        midLoss += monoLoss (b) / (float) (kNormHi - kNormLo + 1);
+    if (lowLoss < -3.0f || master.lowWidthPct > 25.0f)
+    {
+        Advice a;
+        a.area = Advice::Area::Master;
+        a.id = "mono:bass"; a.track = "Master"; a.tool = "Stereo";
+        a.severity = std::max (4.0f, -lowLoss * 2.0f);
+        a.action = "Bass unter 120 Hz in Mono: Breite des tiefsten Bands auf 0 % (Imager oder Multiband-Breite, z. B. Kilohertz Multipass Low-Band-Width 0 %)";
+        a.why = "In Mono (Handy, Strandbox, kleine PA) gehen bei " + hz (kBandCenters[worstLow]) + " etwa " + fmt (-lowLoss, 1)
+                + " dB verloren, weil der Bass dort seitliche Anteile hat (Breite unter 110 Hz: " + fmt (master.lowWidthPct, 0)
+                + " %). Ein Bass in Mono klingt auf allen Geräten fester. Breite machst du nur in den Höhen.";
+        rep.advice.push_back (a);
+    }
+    if (midLoss < -3.5f)
+    {
+        Advice a;
+        a.area = Advice::Area::Master;
+        a.id = "mono:mid"; a.track = "Master"; a.tool = "Stereo";
+        a.severity = -midLoss * 1.6f;
+        a.action = "Mitten enger machen: Breite im Imager (z. B. Waves S1 Stereo Width) senken oder Doubles und Hall-Anteil leiser";
+        a.why = "In Mono verliert dein Mix im Bereich 125 Hz bis 6 kHz im Schnitt " + fmt (-midLoss, 1)
+                + " dB (Seitenanteil). Stimme und Beat können auf dem Handy leiser oder dünner wirken. Prüfe den Mix mit dem Reiter Simulation (Handy).";
+        rep.advice.push_back (a);
+    }
+    if (master.correlation < 0.05f)
+    {
+        Advice a;
+        a.area = Advice::Area::Master;
+        a.id = "phase:master"; a.track = "Master"; a.tool = "Stereo";
+        a.severity = 6.0f + (0.05f - master.correlation) * 10.0f;
+        a.action = "Polarität prüfen: bei Kanälen mit Stereo-Effekt den Ø-Schalter (Phase invertieren) probieren, Haas-Delays und Stereo-Widener ausschalten";
+        a.why = "Links und rechts sind im Master kaum miteinander verwandt (Korrelation " + fmt (master.correlation, 2)
+                + "). Negative Werte bedeuten, dass sich Anteile in Mono auslöschen.";
+        rep.advice.push_back (a);
+    }
+
+    // --- Kanäle: gegenphasig, übersteuert ---------------------------------------------------------------------------
+    std::vector<const ChannelInfo*> tracks;
+    for (auto& c : channels)
+    {
+        if (c.level == 0 && c.durationLong >= 20.0f && c.lufsLong > -55.0f)
+            tracks.push_back (&c);
+        if (c.durationLong < 20.0f || c.lufsLong < -55.0f)
+            continue;
+        if (c.correlation < -0.05f)
+        {
+            Advice a;
+            a.area = Advice::Area::Mix; a.slot = c.slot;
+            a.id = "phase:ch:" + std::to_string (c.slot); a.track = chanName (c); a.tool = "Phase";
+            a.severity = 7.0f + (-c.correlation) * 10.0f;
+            a.action = "Polarität (Ø) umschalten oder den Stereo-Effekt auf diesem Kanal ausschalten";
+            a.why = "Links und rechts sind bei diesem Kanal gegenphasig (Korrelation " + fmt (c.correlation, 2)
+                    + "). In Mono löscht er sich teilweise aus. Typisch: invertierte Aufnahme oder ein Stereo-Widener.";
+            rep.advice.push_back (a);
+        }
+        if (c.clipCount > 0 || c.truePeakLong > 0.0f)
+        {
+            Advice a;
+            a.area = Advice::Area::Mix; a.slot = c.slot;
+            a.id = "dist:ch:" + std::to_string (c.slot); a.track = chanName (c); a.tool = "Pegel";
+            a.severity = 5.0f + std::min (8.0f, (float) c.clipCount * 0.3f) + std::max (0.0f, c.truePeakLong) * 4.0f;
+            a.action = "Gain vor dem Connector um 3 bis 6 dB senken (Kanal-Gain, Plugin-Ausgang) und prüfen, ob ein Plugin davor übersteuert";
+            a.why = "Dieser Kanal erreicht Vollaussteuerung (" + std::to_string (c.clipCount) + " Stellen, Spitze " + fmt (c.truePeakLong, 1)
+                    + " dBTP). Das klingt kratzig, auch wenn der Master später begrenzt.";
+            rep.advice.push_back (a);
+        }
+    }
+
+    // --- Summe: Auslöschung im Bass (Schätzung) und "füllt sich voll" -----------------------------------------------
+    if (tracks.size() >= 2)
+    {
+        auto sumDb = [&] (int b)
+        {
+            double p = 0;
+            for (auto* c : tracks) p += pw (c->bandDbLong[(size_t) b]);
+            return dbOfP (p);
+        };
+        auto meanDiff = [&] (int lo, int hi)
+        {
+            double s = 0;
+            for (int b = lo; b <= hi; ++b) s += sumDb (b) - master.bandDb[(size_t) b];
+            return (float) (s / (hi - lo + 1));
+        };
+        const float lowDiff = meanDiff (2, 8);        // 40 bis 125 Hz
+        const float refDiff = meanDiff (12, 20);      // 315 Hz bis 2,5 kHz
+        std::vector<std::pair<float, const ChannelInfo*>> lowSorted;
+        for (auto* c : tracks)
+        {
+            double p = 0;
+            for (int b = 2; b <= 8; ++b) p += pw (c->bandDbLong[(size_t) b]);
+            lowSorted.push_back ({ dbOfP (p), c });
+        }
+        std::sort (lowSorted.begin(), lowSorted.end(), [] (auto& x, auto& y) { return x.first > y.first; });
+        if (lowDiff - refDiff > 5.0f && lowSorted.size() >= 2 && lowSorted[0].first - lowSorted[1].first < 8.0f)
+        {
+            Advice a;
+            a.area = Advice::Area::Mix; a.slot = lowSorted[1].second->slot;
+            a.id = "phase:low"; a.track = chanName (*lowSorted[0].second) + " und " + chanName (*lowSorted[1].second); a.tool = "Phase";
+            a.severity = 6.0f + (lowDiff - refDiff);
+            a.action = "Polarität (Ø) bei " + chanName (*lowSorted[1].second) + " umschalten und hören, was fetter klingt; sonst Tiefbass nur von einer der beiden Spuren (Hochpass 80 Hz auf der anderen)";
+            a.why = "Hinweis (Schätzung): Im Bass unter 125 Hz kommt im Master etwa " + fmt (lowDiff - refDiff, 1)
+                    + " dB weniger an, als die Kanäle zusammen liefern. Das passiert, wenn sich zwei Spuren dort teilweise auslöschen (Phase), hier vor allem diese beiden. "
+                      "Der Wert kann auch von Fadern oder Sends kommen, höre deshalb mit Ø gegen.";
+            rep.advice.push_back (a);
+        }
+        // Bereiche, in denen viele Kanäle gleich laut sind
+        const struct { int lo, hi; const char* name; } ranges[] = { { 7, 13, "125 bis 400 Hz" }, { 14, 20, "500 Hz bis 2,5 kHz" } };
+        for (auto& r : ranges)
+        {
+            std::vector<std::pair<float, const ChannelInfo*>> v;
+            for (auto* c : tracks) v.push_back ({ dbOfP (bandPower (c->bandDbLong, r.lo, r.hi)), c });
+            std::sort (v.begin(), v.end(), [] (auto& x, auto& y) { return x.first > y.first; });
+            int crowd = 0;
+            for (auto& e : v) if (e.first > v[0].first - 10.0f) ++crowd;
+            if (crowd >= 6)
+            {
+                std::string names;
+                for (int i = 0; i < std::min (4, crowd); ++i) names += (i ? ", " : "") + chanName (*v[(size_t) i].second);
+                Advice a;
+                a.area = Advice::Area::Mix;
+                a.id = std::string ("sum:crowd:") + std::to_string (r.lo); a.track = "Summe"; a.tool = "EQ";
+                a.severity = 3.0f + (float) crowd;
+                a.action = std::string ("Im Bereich ") + r.name + " Platz schaffen: bei den lautesten Kanälen (" + names + " ...) jeweils einen anderen Bereich betonen oder mit Hochpass bzw. Bell -2 dB freiräumen";
+                a.why = std::to_string (crowd) + " Kanäle liegen im Bereich " + r.name + " nahe beieinander (innerhalb 10 dB). Dort füllt sich die Summe schnell, der Mix wird matschig und die Stimme verschwindet.";
+                rep.advice.push_back (a);
+            }
+        }
+    }
+}
+
 std::vector<LaborIdea> laborIdeas (const std::vector<float>& env, int, const std::vector<float>*)
 {
     std::vector<LaborIdea> out;

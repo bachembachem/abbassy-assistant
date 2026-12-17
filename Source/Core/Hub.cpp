@@ -24,7 +24,7 @@ namespace
 {
 constexpr uint32_t kMagic = 0x41424232;   // "ABB2"
 constexpr uint32_t kVersion = 2;
-const char* const kName = "/abbassy_hub_v2";    // macOS erlaubt höchstens 31 Zeichen
+const char* const kName = "/abbassy_hub_v3";    // macOS erlaubt höchstens 31 Zeichen
 }
 
 struct Hub::Shared
@@ -64,7 +64,7 @@ Hub::Hub()
 {
     mapSize = sizeof (Shared);
 #if defined(_WIN32)
-    HANDLE h = CreateFileMappingA (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD) mapSize, "Local\\abbassy_hub_v2");
+    HANDLE h = CreateFileMappingA (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD) mapSize, "Local\\abbassy_hub_v3");
     if (h == nullptr)
         return;
     void* p = MapViewOfFile (h, FILE_MAP_ALL_ACCESS, 0, 0, mapSize);
