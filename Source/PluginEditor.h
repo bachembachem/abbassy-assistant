@@ -378,6 +378,10 @@ private:
     void timerCallback() override;
     void refresh();
     void setTab (int tab);
+    afg::Report buildReport (const afg::Snapshot&, const std::vector<afg::ChannelInfo>&, const std::vector<afg::ChannelTimeline>&);
+    bool usingFrozen = false;
+    bool hostIsPlaying() const { return proc.hostPlaying.load(); }
+    int passNumber = 0;
     void updateTabVisibility();
     void rebuildProfileBox();
     void rebuildTargetBox();
@@ -444,7 +448,8 @@ private:
     SpectrumView spectrum;
     ChannelView channelView;
     std::vector<afg::ChannelInfo> channels;
-    juce::TextButton resetButton { "Neu messen" };
+    juce::TextButton resetButton;
+    juce::TextButton stepBackButton;
     Splitter splitLeft { true }, splitRight { true }, splitIdeas { false };
     int leftW = 262, rightW = 336;      // Breite der Seitenbereiche
     float ideaFrac = 0.34f;             // Anteil der Ideen-Liste an der rechten Spalte

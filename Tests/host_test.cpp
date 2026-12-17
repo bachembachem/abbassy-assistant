@@ -392,6 +392,18 @@ int main (int argc, char** argv)
         if (auto* ae = dynamic_cast<AbbassyEditor*> (ed.get())) ae->appearAfterSeconds = 0.0;
         ed->setBounds (0, 0, 1320, 800);
         juce::PNGImageFormat png;
+        // Durchlauf: Stopp friert den Stand ein und er bleibt im Plugin
+        {
+            proc.clearPasses();
+            check (proc.getSnapshot().valid, "Messung vorhanden fuer Durchlauf-Test");
+            proc.hostPlaying = true;  pump (600);
+            proc.hostPlaying = false; pump (800);
+            const auto passes = proc.getPasses();
+            check (passes.size() == 1 && proc.passFrozen.load(), "Stopp friert den Durchlauf ein");
+            proc.discardLastPass();
+            check (proc.getPasses().empty() && ! proc.passFrozen.load(), "Einen Schritt zurueck verwirft den Durchlauf");
+            proc.hostPlaying = false;
+        }
         auto shot = [&] (const char* name)
         {
             pump (400);

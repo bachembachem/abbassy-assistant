@@ -11,6 +11,42 @@ class AbbassyProcessor::AnalysisThread : public juce::Thread
 public:
     explicit AnalysisThread (AbbassyProcessor& o) : juce::Thread ("Abbassy Analyse"), owner (o) {}
 
+    // Stand des laufenden Durchlaufs sichern. Gleicher Durchlauf (gleiche Generation) wird ersetzt, nicht doppelt gespeichert.
+    void capture (afg::Analyzer& analyzer, bool freeze = false)
+    {
+        const auto lng = analyzer.snapshot();
+        if (! lng.valid || lng.durationSec < afg::kMinAnalysedSeconds)
+            return;
+        PassData d;
+        d.snap = lng;
+        d.channels = afg::Hub::get().readAll();
+        for (auto& c : d.channels)
+            if (c.slot >= 0)
+            {
+                afg::ChannelTimeline t;
+                t.slot = c.slot;
+                t.bins = afg::Hub::get().readTimeline (c.slot);
+                d.timelines.push_back (std::move (t));
+            }
+        d.generation = generation;
+        d.stamp = (double) juce::Time::currentTimeMillis() / 1000.0;
+        {
+            const juce::ScopedLock sl (owner.passLock);
+            if (! owner.passes.empty() && owner.passes.back().generation == generation)
+                owner.passes.back() = std::move (d);
+            else
+            {
+                owner.passes.push_back (std::move (d));
+                if (owner.passes.size() > 8)
+                    owner.passes.erase (owner.passes.begin());
+            }
+        }
+        capturedGeneration = generation;
+        if (freeze)
+            owner.passFrozen = true;
+        ++owner.passCount;
+    }
+
     void run() override
     {
         std::vector<float> bl (4096), br (4096);
@@ -27,7 +63,35 @@ public:
                 analyzer.prepare (fs);
             }
             if (owner.resetRequested.exchange (false))
+            {
+                if (owner.passEndRequested.exchange (false))
+                    capture (analyzer);
                 analyzer.reset();
+                ++generation;
+            }
+            {
+                // Ende eines Durchlaufs: Stopp oder etwa 10 s Stille
+                const bool playing = owner.hostPlaying.load();
+                const double nowMs = juce::Time::getMillisecondCounterHiRes();
+                if (wasPlayingHere && ! playing)
+                    capture (analyzer, true);
+                if (playing)
+                {
+                    float mom;
+                    { const juce::SpinLock::ScopedLockType sl (owner.snapLock); mom = owner.published.momentaryLufs; }
+                    if (mom > -60.0f) { silentSince = 0.0; silenceHandled = false; }
+                    else if (silentSince == 0.0) silentSince = nowMs;
+                    else if (! silenceHandled && nowMs - silentSince > 10000.0) { capture (analyzer, true); silenceHandled = true; }
+                    if (owner.passFrozen.load())
+                    {
+                        const auto lng = analyzer.snapshot();
+                        if (generation == capturedGeneration || lng.durationSec >= afg::kMinAnalysedSeconds)
+                            if (mom > -60.0f)
+                                owner.passFrozen = false;
+                    }
+                }
+                wasPlayingHere = playing;
+            }
             afg::Hub::get().masterBeat();     // meldet den Connectors: der Assistant ist da
 
             int ready = owner.fifo.getNumReady();
@@ -72,6 +136,9 @@ public:
 
 private:
     AbbassyProcessor& owner;
+    int generation = 1, capturedGeneration = 0;
+    bool wasPlayingHere = false, silenceHandled = false;
+    double silentSince = 0.0;
 };
 
 //==============================================================================
@@ -252,6 +319,7 @@ void AbbassyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 const auto t = pos->getTimeInSeconds();
                 if (! t.hasValue() || *t < 0.25)
                 {
+                    passEndRequested = true;   // Song läuft von vorn: Stand des letzten Durchlaufs sichern
                     resetRequested = true;
                     afg::Hub::get().bumpReset();
                 }

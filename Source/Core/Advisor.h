@@ -24,6 +24,7 @@ struct Advice
     std::string fix;      // die Lösung als eine Zeile, z. B. "Bell -3,0 dB bei 80 Hz, Q 3,1" (farbig)
     std::string brief;    // Begründung kurz und einfach
     std::string more;     // ausführliche Begründung (hinter dem (i))
+    std::string trend;    // Vergleich mit dem Durchlauf davor: "neu", "noch da", "besser", "schlechter" (leer = kein Vergleich)
     std::string recommend;// Werkzeug-Empfehlung: Art und passendes Plugin, z. B. "Werkzeug: Parametrischer EQ, z. B. FabFilter Pro-Q 4"
     int slot = -1;        // Kanal (Platz im Hub), der geändert werden soll; -1 = keiner
     float severity = 0.0f;

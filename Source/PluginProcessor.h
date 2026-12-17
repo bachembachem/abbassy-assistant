@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <array>
+#include <map>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -54,6 +55,31 @@ public:
     double sampleRate() const { return hostSampleRate.load(); }
     void resetAnalysis() { resetRequested = true; afg::Hub::get().bumpReset(); clearLabor(); }   // setzt auch alle Connectors zurück
     std::vector<afg::ChannelInfo> getChannels() const { return afg::Hub::get().readAll(); }
+
+    // --- Durchläufe: ein Durchlauf endet bei Stopp, bei etwa 10 s Stille oder wenn der Song von vorn startet.
+    // Dann wird der Stand eingefroren und bleibt (auch bei geschlossenem Fenster), bis der nächste Durchlauf genug Daten hat.
+    struct PassData
+    {
+        afg::Snapshot snap;
+        std::vector<afg::ChannelInfo> channels;
+        std::vector<afg::ChannelTimeline> timelines;
+        int generation = 0;
+        double stamp = 0.0;                         // Unix-Zeit in Sekunden
+        std::map<std::string, float> severities;    // Hinweis-Kennung -> Gewicht (vom Editor nachgetragen)
+        bool haveSeverities = false;
+    };
+    std::atomic<bool> passFrozen { false };
+    std::atomic<int> passCount { 0 };               // steigt bei jedem gespeicherten oder geänderten Durchlauf
+    std::vector<PassData> getPasses() const { const juce::ScopedLock sl (passLock); return passes; }
+    bool getLastPass (PassData& out) const { const juce::ScopedLock sl (passLock); if (passes.empty()) return false; out = passes.back(); return true; }
+    void setPassSeverities (int index, const std::map<std::string, float>& m)
+    {
+        const juce::ScopedLock sl (passLock);
+        if (index >= 0 && index < (int) passes.size()) { passes[(size_t) index].severities = m; passes[(size_t) index].haveSeverities = true; }
+    }
+    void clearPasses() { { const juce::ScopedLock sl (passLock); passes.clear(); } passFrozen = false; ++passCount; }
+    void discardLastPass() { { const juce::ScopedLock sl (passLock); if (! passes.empty()) passes.pop_back(); if (passes.empty()) passFrozen = false; } ++passCount; }
+    void notePassEnd() { passEndRequested = true; }   // vor dem Zurücksetzen: Stand des Durchlaufs sichern
     std::atomic<bool> showTarget { true }, showMine { true }, showLive { true };   // Kurven im Frequenzbild
     std::atomic<int> layoutLeftW { 262 }, layoutRightW { 336 };   // Breite der Seitenbereiche (verschiebbar)
     std::atomic<float> layoutIdeaFrac { 0.34f };
@@ -139,6 +165,9 @@ private:
     juce::AbstractFifo fifo { 1 << 18 };
     std::vector<float> fifoL, fifoR;
     std::atomic<bool> resetRequested { false };
+    std::atomic<bool> passEndRequested { false };
+    mutable juce::CriticalSection passLock;
+    std::vector<PassData> passes;
     std::array<std::atomic<float>, kLaborSeconds> laborEnv;
     int laborSecond = -1;
     double laborPow = 0.0;

@@ -600,6 +600,8 @@ void AdviceCard::paint (juce::Graphics& g)
     auto head = utf8 (advice.tool);
     if (advice.track.size() > 0 && ! advice.isGood)
         head += juce::String::fromUTF8 ("  ·  ") + utf8 (advice.track);
+    if (advice.trend.size() > 0 && ! advice.isGood)
+        head += juce::String::fromUTF8 ("  ·  ") + utf8 (advice.trend);
     const bool showPill = ! advice.isGood && advice.id.rfind ("info:", 0) != 0 && advice.severity > 0.0f;
     g.drawText (head, 28, 8, getWidth() - 40 - (showPill ? 96 : 0), 22, juce::Justification::centredLeft);
     if (showPill)
@@ -713,7 +715,7 @@ void AdviceList::setAdvice (const std::vector<afg::Advice>& list)
 {
     juce::String sig;
     for (auto& a : list)
-        sig << utf8 (a.id) << "|" << utf8 (a.headline) << "|" << utf8 (a.fix) << "|" << utf8 (a.action) << "|" << utf8 (a.why) << "|" << afg::priorityOf (a.severity) << "|" << utf8 (a.recommend) << "\n";
+        sig << utf8 (a.id) << "|" << utf8 (a.headline) << "|" << utf8 (a.fix) << "|" << utf8 (a.action) << "|" << utf8 (a.why) << "|" << afg::priorityOf (a.severity) << "|" << utf8 (a.recommend) << "|" << a.trend << "\n";
     if (sig == signature)
         return;
     signature = sig;
@@ -843,8 +845,19 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
         proc.showMine = spectrum.shown[1];
         proc.showLive = spectrum.shown[2];
     };
+    resetButton.setButtonText (juce::String::fromUTF8 ("Alles zurücksetzen"));
+    stepBackButton.setButtonText (juce::String::fromUTF8 ("Einen Schritt zurück"));
     addAndMakeVisible (resetButton);
-    resetButton.onClick = [this] { proc.resetAnalysis(); held.clear(); frozenOutput.clear(); };
+    resetButton.setTooltip (juce::String::fromUTF8 ("Vergisst alle Durchläufe dieses Songs und misst von vorn."));
+    resetButton.onClick = [this] { proc.clearPasses(); proc.resetAnalysis(); held.clear(); frozenOutput.clear(); showToast (juce::String::fromUTF8 ("Alle Durchläufe vergessen. Die nächste Wiedergabe beginnt neu.")); };
+    addAndMakeVisible (stepBackButton);
+    stepBackButton.setTooltip (juce::String::fromUTF8 ("Verwirft den letzten Durchlauf und zeigt wieder den davor."));
+    stepBackButton.onClick = [this]
+    {
+        proc.discardLastPass();
+        held.clear(); frozenOutput.clear();
+        showToast (juce::String::fromUTF8 ("Letzten Durchlauf verworfen."));
+    };
     for (auto* s : { &splitLeft, &splitRight })
         addAndMakeVisible (s);
     leftW = proc.layoutLeftW.load();
@@ -1255,7 +1268,7 @@ void AbbassyEditor::updateTabVisibility()
     const bool channelsTab = proc.activeTab == ChannelTab;
     spectrum.setVisible (! profile && ! channelsTab);
     channelView.setVisible (channelsTab);
-    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &stepBackButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
                                                               &loadRefButton, &positionBar, &abA, &abB, &playButton, &loopButton,
                                                               &matchButton, &trimSlider })
         c->setVisible (! profile);
@@ -1969,26 +1982,45 @@ std::vector<afg::Advice> AbbassyEditor::stabilise (const std::vector<afg::Advice
     return out;
 }
 
+afg::Report AbbassyEditor::buildReport (const afg::Snapshot& sn, const std::vector<afg::ChannelInfo>& chs, const std::vector<afg::ChannelTimeline>& timelines)
+{
+    const int pi = currentProfileIndex();
+    const afg::Profile* prof = pi >= 0 ? &proc.profiles.get (pi) : nullptr;
+    const float bpm = (float) proc.hostBpm.load();
+    const auto tg = proc.currentTarget();
+    afg::Report rep = sn.valid && tg.valid ? afg::analyse (sn, tg) : afg::Report {};
+    if (sn.valid && ! tg.valid)
+        rep.enoughData = sn.durationSec >= afg::kMinAnalysedSeconds && sn.lufs > -50.0f;
+    if (sn.valid)
+    {
+        afg::attributeToChannels (rep, sn, chs);
+        afg::adviseRoles (rep, sn, chs, prof, bpm);
+        afg::adviseSidechain (rep, sn, chs, timelines, bpm);
+        afg::adviseEffects (rep, sn, chs, prof, bpm);
+        afg::adviseVoice (rep, sn, chs, timelines, prof);
+        afg::advisePairs (rep, sn, prof);
+        afg::finishReport (rep);
+    }
+    return rep;
+}
+
 void AbbassyEditor::refresh()
 {
     ++ticks;
     snap = proc.getSnapshot();
-    if (simPanel.isVisible() && snap.valid && ticks % 10 == 0)
-        simPanel.setSnapshot (snap);
-    target = proc.currentTarget();
     channels = proc.getChannels();
-    const int pi = currentProfileIndex();
-    const afg::Profile* prof = pi >= 0 ? &proc.profiles.get (pi) : nullptr;
-    const float bpm = (float) proc.hostBpm.load();
-
-    report = snap.valid && target.valid ? afg::analyse (snap, target) : afg::Report {};
-    const bool enough = snap.valid && snap.durationSec >= afg::kMinAnalysedSeconds;
-    if (snap.valid && (! target.valid))
-        report.enoughData = enough;
-    if (snap.valid)
+    // Durchlauf-Logik: Nach Stopp / Stille / Neustart bleibt der Stand des letzten Durchlaufs stehen (liegt im Plugin, nicht im Fenster)
+    AbbassyProcessor::PassData lastPass;
+    const bool haveLast = proc.getLastPass (lastPass);
+    usingFrozen = haveLast && (proc.passFrozen.load() || snap.durationSec < afg::kMinAnalysedSeconds);
+    std::vector<afg::ChannelTimeline> timelines;
+    if (usingFrozen)
     {
-        afg::attributeToChannels (report, snap, channels);
-        std::vector<afg::ChannelTimeline> timelines;
+        snap = lastPass.snap;
+        channels = lastPass.channels;
+        timelines = lastPass.timelines;
+    }
+    else
         for (auto& c : channels)
             if (c.slot >= 0)
             {
@@ -1997,12 +2029,28 @@ void AbbassyEditor::refresh()
                 t.bins = afg::Hub::get().readTimeline (c.slot);
                 timelines.push_back (std::move (t));
             }
-        afg::adviseRoles (report, snap, channels, prof, bpm);
-        afg::adviseSidechain (report, snap, channels, timelines, bpm);
-        afg::adviseEffects (report, snap, channels, prof, bpm);
-        afg::adviseVoice (report, snap, channels, timelines, prof);
-        afg::advisePairs (report, snap, prof);
-        afg::finishReport (report);
+    if (simPanel.isVisible() && snap.valid && ticks % 10 == 0)
+        simPanel.setSnapshot (snap);
+    target = proc.currentTarget();
+    const int pi = currentProfileIndex();
+    const afg::Profile* prof = pi >= 0 ? &proc.profiles.get (pi) : nullptr;
+    const float bpm = (float) proc.hostBpm.load();
+
+    report = buildReport (snap, channels, timelines);
+    passNumber = proc.passCount.load();
+    // Gewichte der gespeicherten Durchläufe nachtragen (für den Vergleich "neu / noch da / besser / schlechter")
+    if (ticks % 10 == 1 && target.valid)
+    {
+        const auto all = proc.getPasses();
+        for (size_t i = 0; i < all.size(); ++i)
+            if (! all[i].haveSeverities)
+            {
+                const auto rep = buildReport (all[i].snap, all[i].channels, all[i].timelines);
+                std::map<std::string, float> m;
+                for (auto& a : rep.advice)
+                    if (! a.isGood) m[a.id] = a.severity;
+                proc.setPassSeverities ((int) i, m);
+            }
     }
 
     // Hinweise für die Listen: Erledigtes und "Nicht mein Stil" bleiben ausgeblendet, bis es im Protokoll rückgängig gemacht wird
@@ -2037,8 +2085,25 @@ void AbbassyEditor::refresh()
             if (! proc.isLogged (utf8 (a.id)))
                 candidates.push_back (a);
         }
-        for (auto& a : stabilise (candidates))
+        // Vergleichsdurchlauf: bei eingefrorenem Stand der vorletzte Durchlauf, sonst der letzte
+        const std::map<std::string, float>* prevSev = nullptr;
+        const auto allPasses = proc.getPasses();
         {
+            const int n = (int) allPasses.size();
+            const int idx = usingFrozen ? n - 2 : n - 1;
+            if (idx >= 0 && idx < n && allPasses[(size_t) idx].haveSeverities)
+                prevSev = &allPasses[(size_t) idx].severities;
+        }
+        for (auto a : stabilise (candidates))
+        {
+            if (prevSev != nullptr && ! a.isGood)
+            {
+                const auto it = prevSev->find (a.id);
+                if (it == prevSev->end()) a.trend = "neu";
+                else if (a.severity < it->second - 3.0f) a.trend = "besser";
+                else if (a.severity > it->second + 3.0f) a.trend = "schlechter";
+                else a.trend = "noch da";
+            }
             if (! a.isGood)
                 open.push_back (a);
             if (a.id.rfind ("voice:", 0) == 0)
@@ -2050,7 +2115,7 @@ void AbbassyEditor::refresh()
         }
     }
     // Sortierung der Schritte: 1 = wichtigste zuerst, 0 = Reihenfolge wie zuvor (ruhig)
-    if (proc.sortSteps.load() == 1)
+    if (proc.sortSteps.load() == 1 && (usingFrozen || ! hostIsPlaying()))
         std::stable_sort (list.begin(), list.end(), [] (const afg::Advice& x, const afg::Advice& y) { return x.severity > y.severity; });
     adviceList.setAdvice (list);
     ideaList.setAdvice (ideas);
@@ -2284,9 +2349,12 @@ void AbbassyEditor::paint (juce::Graphics& g)
 
             g.setColour (dim);
             g.setFont (font (11.5f));
-            g.drawText (ok ? juce::String::fromUTF8 ("Gemessen: ") + juce::String ((int) snap.durationSec) + " s"
+            const int nPasses = (int) proc.getPasses().size();
+            const juce::String passText = usingFrozen ? juce::String::fromUTF8 ("Durchlauf ") + juce::String (nPasses) + juce::String::fromUTF8 (" (eingefroren) · ")
+                                                      : (nPasses > 0 ? juce::String::fromUTF8 ("Läuft · ") : juce::String());
+            g.drawText (ok ? passText + juce::String::fromUTF8 ("gemessen: ") + juce::String ((int) snap.durationSec) + " s"
                            : juce::String::fromUTF8 ("Noch keine Messung"),
-                        resetButton.getX() - 210, resetButton.getY(), 200, resetButton.getHeight(), juce::Justification::centredRight);
+                        stepBackButton.getX() - 330, stepBackButton.getY(), 320, stepBackButton.getHeight(), juce::Justification::centredRight);
         }
     }
     else
@@ -2460,7 +2528,9 @@ void AbbassyEditor::resized()
     {
         auto c = centerArea.reduced (14, 0);
         auto top = c.removeFromTop (34);
-        resetButton.setBounds (top.removeFromRight (110).reduced (0, 4));
+        resetButton.setBounds (top.removeFromRight (136).reduced (0, 4));
+        top.removeFromRight (6);
+        stepBackButton.setBounds (top.removeFromRight (150).reduced (0, 4));
         top.removeFromRight (8);
         sortChannelsButton.setBounds (top.removeFromRight (100).reduced (0, 4));
         channelView.setBounds (c);
