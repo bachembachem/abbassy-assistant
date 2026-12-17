@@ -790,7 +790,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     setResizeLimits (1000, 640, 1900, 1200);
 
     // --- Reiter -------------------------------------------------------------------------------
-    const char* tabNames[kNumTabs] = { "Mix", "Master", "Profile", "Kan\u00e4le", "Referenzen", "Stimme", "Labor", "Simulation" };
+    const char* tabNames[kNumTabs] = { "Mix", "Master", "Profile", "Kan\u00e4le", "Referenzen", "Stimme", "Labor", "Simulation", "Phase & Summe", "Lernen" };
     for (int i = 0; i < kNumTabs; ++i)
     {
         auto& b = tabButtons[i];
@@ -861,7 +861,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     stepBackButton.setButtonText (juce::String::fromUTF8 ("Einen Schritt zurück"));
     addAndMakeVisible (resetButton);
     resetButton.setTooltip (juce::String::fromUTF8 ("Vergisst alle Durchläufe dieses Songs und misst von vorn."));
-    resetButton.onClick = [this] { proc.clearPasses(); proc.resetAnalysis(); held.clear(); frozenOutput.clear(); showToast (juce::String::fromUTF8 ("Alle Durchläufe vergessen. Die nächste Wiedergabe beginnt neu.")); };
+    resetButton.onClick = [this] { proc.clearPasses(); proc.newLearnSong(); proc.resetAnalysis(); held.clear(); frozenOutput.clear(); showToast (juce::String::fromUTF8 ("Alle Durchläufe vergessen. Die nächste Wiedergabe beginnt neu.")); };
     addAndMakeVisible (stepBackButton);
     stepBackButton.setTooltip (juce::String::fromUTF8 ("Verwirft den letzten Durchlauf und zeigt wieder den davor."));
     stepBackButton.onClick = [this]
@@ -926,6 +926,17 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     addChildComponent (voicePanel);
     addChildComponent (laborPanel);
     addChildComponent (simPanel);
+    addChildComponent (phasePanel);
+    addChildComponent (learnPanel);
+    phasePanel.setHeader (juce::String::fromUTF8 ("PHASE & SUMME"),
+                          juce::String::fromUTF8 ("Prüft Mono-Verlust, gegenphasige Kanäle, Übersteuern und ob sich die Summe in einem Bereich zu voll füllt. "
+                                                  "Damit Kanäle einzeln erkannt werden, braucht jede Spur einen Abbassy Connector. Der Bass-Auslöschungs-Hinweis ist eine Schätzung: höre mit dem Ø-Schalter gegen."));
+    learnPanel.setHeader (juce::String::fromUTF8 ("LERNEN: DEINE SCHWACHSTELLEN"),
+                          juce::String::fromUTF8 ("Nach jedem Durchlauf wird protokolliert, was bei deinem Mix und Master auffällt. Hier siehst du, was bei mehreren Songs wiederkehrt, mit einer Vorlage, wie du es machst. "
+                                                  "Das Protokoll liegt auch als lesbare Datei im Datenordner (Lernen/Lernprotokoll.md). Das Tool sieht nur das Ergebnis im Signal, nicht deine Plugin-Einstellungen."));
+    phasePanel.list.onDone = [this] (const afg::Advice& a) { markDone (a); };
+    phasePanel.list.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    phasePanel.list.onNear = [this] (const afg::Advice& a) { markNear (a); };
     voicePanel.setHeader (juce::String::fromUTF8 ("STIMME GEGEN MIX"),
                           juce::String::fromUTF8 ("Prüft laufend, wie die Stimme im Mix sitzt: Wird sie von anderen Spuren verdeckt? Fehlt Präsenz oder Glanz gegenüber deiner Stimmen-Referenz? "
                                                   "Dafür braucht die Stimmenspur einen Abbassy Connector mit der Rolle Stimme. Eine Stimmen-Referenz legst du im Reiter Referenzen an (Zweck: Stimme)."));
@@ -1256,8 +1267,8 @@ int AbbassyEditor::groupOf (int tab)
     {
         case MixTab: case VoiceTab: return 0;
         case MasterTab: case SimTab: return 1;
-        case ProfileTab: case RefTab: return 2;
-        case ChannelTab: return 3;
+        case ProfileTab: case RefTab: case LearnTab: return 2;
+        case ChannelTab: case PhaseTab: return 3;
         default: return 4;
     }
 }
@@ -1268,8 +1279,8 @@ std::vector<int> AbbassyEditor::tabsOfGroup (int group)
     {
         case 0: return { MixTab, VoiceTab };
         case 1: return { MasterTab, SimTab };
-        case 2: return { ProfileTab, RefTab };
-        case 3: return { ChannelTab };
+        case 2: return { ProfileTab, RefTab, LearnTab };
+        case 3: return { ChannelTab, PhaseTab };
         default: return { LaborTab };
     }
 }
@@ -1336,7 +1347,11 @@ void AbbassyEditor::updateOverlays()
     voicePanel.setVisible (tab == VoiceTab);
     laborPanel.setVisible (tab == LaborTab);
     simPanel.setVisible (tab == SimTab);
+    phasePanel.setVisible (tab == PhaseTab);
+    learnPanel.setVisible (tab == LearnTab);
     const bool overlay = tab >= RefTab;
+    ideaBackdrop.setVisible (! overlay && tab != ProfileTab);
+    splitIdeas.setVisible (! overlay && tab != ProfileTab);
     if (overlay)
     {
         showProtocol (false);
@@ -1346,6 +1361,8 @@ void AbbassyEditor::updateOverlays()
     if (tab == VoiceTab) voicePanel.toFront (false);
     if (tab == LaborTab) laborPanel.toFront (false);
     if (tab == SimTab) { simPanel.refreshState(); simPanel.toFront (false); }
+    if (tab == PhaseTab) phasePanel.toFront (false);
+    if (tab == LearnTab) learnPanel.toFront (false);
     if (helpPanel.isVisible()) helpPanel.toFront (false);
     resized();
 }
@@ -2126,6 +2143,7 @@ void AbbassyEditor::refresh()
             if (! all[i].haveSeverities)
             {
                 const auto rep = buildReport (all[i].snap, all[i].channels, all[i].timelines);
+                proc.addLearnForPass (all[i].stamp, rep);
                 std::map<std::string, float> m;
                 for (auto& a : rep.advice)
                     if (! a.isGood) m[a.id] = a.severity;
@@ -2205,6 +2223,44 @@ void AbbassyEditor::refresh()
         sortChannelsButton.setButtonText (juce::String::fromUTF8 (names[juce::jlimit (0, 2, proc.sortChannels.load())]));
     }
 
+    // Reiter Phase & Summe
+    if (phasePanel.isVisible())
+    {
+        std::vector<afg::Advice> ph;
+        for (auto& a : report.advice)
+            if (! a.isGood && (a.id.rfind ("mono:", 0) == 0 || a.id.rfind ("phase:", 0) == 0 || a.id.rfind ("dist:", 0) == 0 || a.id.rfind ("sum:", 0) == 0)
+                && ! proc.isLogged (utf8 (a.id)))
+                ph.push_back (a);
+        phasePanel.list.setAdvice (ph);
+        phasePanel.setStatus (ph.empty() ? juce::String::fromUTF8 ("Aktuell keine Auffälligkeit bei Phase, Mono, Übersteuern oder Summe.")
+                                         : juce::String ((int) ph.size()) + juce::String::fromUTF8 (" Auffälligkeit(en)"));
+    }
+    // Reiter Lernen
+    if (learnPanel.isVisible() && ticks % 10 == 0)
+    {
+        const auto lg = proc.getLearn();
+        std::vector<afg::Advice> cards;
+        const auto st = lg.stats();
+        for (auto& s : st)
+        {
+            const auto& w = afg::weaknessInfo (s.id);
+            afg::Advice a;
+            a.area = afg::Advice::Area::Idea;
+            a.id = "info:learn:" + s.id; a.tool = "Lernen";
+            a.track = s.songsSeen >= 2 ? "wiederkehrend" : "erste Beobachtung";
+            a.severity = 0.0f;
+            a.headline = w.title + " (" + std::to_string (s.songsSeen) + " von " + std::to_string (s.songsTotal) + " Songs"
+                         + (s.fixedCount > 0 ? ", " + std::to_string (s.fixedCount) + "x im Mix behoben" : std::string()) + ")";
+            a.fix = w.template_;
+            a.brief = w.explain;
+            a.more = w.practice;
+            a.action = a.headline;
+            cards.push_back (a);
+        }
+        learnPanel.list.setAdvice (cards);
+        learnPanel.setStatus (st.empty() ? juce::String::fromUTF8 ("Noch nichts protokolliert. Spiele einen Song im Mix oder Master einmal durch und stoppe.")
+                                         : juce::String ((int) lg.entries.size()) + juce::String::fromUTF8 (" Durchläufe protokolliert. Wiederkehrendes steht zuerst."));
+    }
     // Reiter Stimme und Labor
     if (voicePanel.isVisible() || laborPanel.isVisible())
     {
@@ -2546,7 +2602,7 @@ void AbbassyEditor::resized()
         // Unterreiter: zweite Zeile unter den Hauptreitern
         {
             int sx = 250;
-            const int sw[kNumTabs] = { 60, 76, 70, 70, 90, 66, 60, 84 };
+            const int sw[kNumTabs] = { 60, 76, 70, 70, 90, 66, 60, 84, 120, 70 };
             for (auto t : tabsOfGroup (groupOf (proc.activeTab)))
             {
                 tabButtons[t].setBounds (sx, 64, sw[t], 26);
@@ -2640,7 +2696,7 @@ void AbbassyEditor::resized()
         adviceList.setBounds (c);
     }
 
-    for (auto* o : std::initializer_list<juce::Component*> { &refPanel, &voicePanel, &laborPanel, &simPanel })
+    for (auto* o : std::initializer_list<juce::Component*> { &refPanel, &voicePanel, &laborPanel, &simPanel, &phasePanel, &learnPanel })
         o->setBounds (getLocalBounds().withTrimmedTop (headerArea.getBottom()));
 
     // Trennlinien zwischen den Bereichen

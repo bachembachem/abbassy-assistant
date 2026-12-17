@@ -359,8 +359,8 @@ public:
     juce::String songRowText (int row) const;
 
 private:
-    enum Tab { MixTab = 0, MasterTab = 1, ProfileTab = 2, ChannelTab = 3, RefTab = 4, VoiceTab = 5, LaborTab = 6, SimTab = 7 };
-    static constexpr int kNumTabs = 8;
+    enum Tab { MixTab = 0, MasterTab = 1, ProfileTab = 2, ChannelTab = 3, RefTab = 4, VoiceTab = 5, LaborTab = 6, SimTab = 7, PhaseTab = 8, LearnTab = 9 };
+    static constexpr int kNumTabs = 10;
 
     class ProfileListModel : public juce::ListBoxModel
     {
@@ -488,6 +488,7 @@ private:
     ReferencesPanel refPanel { proc };
     ListPanel voicePanel, laborPanel;
     SimulationPanel simPanel { proc };
+    ListPanel phasePanel, learnPanel;
     juce::TextButton sortStepsButton { "Sortieren" }, sortChannelsButton { "Sortieren" };
     std::unique_ptr<juce::FileChooser> chooser2;
     juce::TextButton helpButton { "?" }, protocolButton { "Protokoll" };

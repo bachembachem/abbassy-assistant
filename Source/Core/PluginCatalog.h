@@ -15,6 +15,7 @@ enum class ToolKind
 // Die FL-Studio-eigenen Plugins gelten immer als vorhanden.
 void setInstalledPlugins (const std::vector<std::string>& names);
 const std::vector<std::string>& installedPlugins();
+bool hasInstalledPlugin (const char* nameFragment);   // Teil des Namens, Groß-/Kleinschreibung egal
 
 // Liest eine Textliste (ein Plugin pro Zeile, Zeilen mit # werden übersprungen)
 std::vector<std::string> parsePluginList (const std::string& text);

@@ -164,6 +164,14 @@ AbbassyProcessor::AbbassyProcessor()
             if (l.startsWith ("sortChannels=")) sortChannels = l.fromFirstOccurrenceOf ("=", false, false).getIntValue();
         }
     }
+    {   // Lernprotokoll laden
+        const auto f = learnDirectory().getChildFile ("lernen.txt");
+        if (f.existsAsFile())
+        {
+            learnLog = afg::LearnLog::parse (f.loadFileAsString().toStdString());
+            for (auto& e : learnLog.entries) lastLearnStamp = std::max (lastLearnStamp, e.stamp);
+        }
+    }
     refreshPluginList();
 
     if (profiles.size() > 0)
@@ -691,4 +699,31 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new AbbassyProcessor();
+}
+
+void AbbassyProcessor::addLearnForPass (double stamp, const afg::Report& rep)
+{
+    const juce::ScopedLock sl (learnLock);
+    if (stamp <= lastLearnStamp)
+        return;
+    lastLearnStamp = stamp;
+    if (learnLog.currentSong() == 0)
+        learnLog.newSong();
+    else if (! learnLog.entries.empty() && stamp - learnLog.entries.back().stamp > 6.0 * 3600.0)
+        learnLog.newSong();
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        afg::LearnEntry e;
+        e.stamp = stamp;
+        e.songId = learnLog.currentSong();
+        e.kind = kind;
+        e.style = selectedProfile.toStdString();
+        e.cats = afg::categoriesOf (rep, kind);
+        if (! e.cats.empty())
+            learnLog.add (e);
+    }
+    const auto dir = learnDirectory();
+    dir.createDirectory();
+    dir.getChildFile ("lernen.txt").replaceWithText (juce::String::fromUTF8 (learnLog.serialise().c_str()));
+    dir.getChildFile ("Lernprotokoll.md").replaceWithText (juce::String::fromUTF8 (learnLog.markdown().c_str()));
 }

@@ -27,7 +27,7 @@ std::vector<HelpTopic> abbassyHelpTopics()
          "Bei 0 dB bleibt das Signal unverändert. Die Hinweise nennen oft den Zielwert für diesen Regler. Weil der Connector das Signal nach dem Regler misst, siehst du sofort die Wirkung.");
     add ("Messung und Hinweise",
          "Die ersten Hinweise kommen nach etwa 25 Sekunden Wiedergabe. Danach misst das Plugin laufend weiter. Die Hinweise beruhen auf dem Durchschnitt der letzten 60 Sekunden, nichts wird gelöscht oder neu begonnen. "
-         "\"Neu messen\" beginnt bewusst von vorn. In der Frequenzkurve zeigt die helle Fläche \"Jetzt (live)\", die kräftige Linie ist der 60-Sekunden-Durchschnitt.\n\n"
+         "\"Alles zurücksetzen\" beginnt bewusst von vorn. In der Frequenzkurve zeigt die helle Fläche \"Jetzt (live)\", die kräftige Linie ist der 60-Sekunden-Durchschnitt.\n\n"
          "Jeder Hinweis nennt, warum. Das (i) zeigt die ausführliche Begründung. Die farbige Zeile ist die Einstellung, die du direkt am Plugin einträgst. "
          "Bei Kompressoren stehen Threshold, Ratio, Attack, Release, Knee und Makeup dabei (bei Parallel-Kompression auch der Anteil).");
     add ("Ruhige Vorschläge und Einfrieren",
@@ -91,6 +91,38 @@ std::vector<HelpTopic> abbassyHelpTopics()
     add ("Profile teilen",
          "Der Export enthält nur Messwerte und die Songtitel, kein Audio und keine Dateipfade. \"Titelliste\" kopiert alle Titel des Profils oder speichert sie als Textdatei. "
          "Der ganze Datenordner kann gezippt und auf einem anderen Rechner wieder ausgewählt werden.");
+    add ("Durchläufe: einfrieren und vergleichen",
+         "Ein Durchlauf endet, wenn du in FL Studio stoppst, wenn der Song etwa 10 Sekunden still ist oder wenn er wieder von vorn startet. Dann friert der Stand ein: Hinweise und Werte bleiben stehen, auch wenn du das Fenster schließt und wieder öffnest, bis der nächste Durchlauf genug Daten hat. "
+         "Während des Abspielens siehst du die Hinweise live; sortiert wird erst am Ende eines Durchlaufs.\n\n"
+         "Ab dem zweiten Durchlauf steht auf jeder Karte, ob der Punkt neu ist, noch da ist, besser oder schlechter geworden ist. Für ein aussagekräftiges Ergebnis spiele mindestens etwa 1:30 Minuten. "
+         "\"Einen Schritt zurück\" verwirft den letzten Durchlauf, \"Alles zurücksetzen\" vergisst alle Durchläufe dieses Songs und beginnt einen neuen Song im Lernprotokoll.\n\n"
+         "Grenze: Das Tool sieht nur das Ergebnis im Master oder Kanal, nicht die Reglerstellung in deinem EQ.");
+    add ("Erledigt, Nah dran, Nicht mein Stil",
+         "Erledigt: der Hinweis verschwindet. Nicht mein Stil: er verschwindet und das Tool lernt, dort toleranter zu sein. "
+         "Nah dran: die Karte bleibt sichtbar. Du wählst, was noch nicht passt (zu laut, zu leise, noch zu spitz, zu viel, zu wenig, Spitzen noch da) oder schreibst einen eigenen Text. Das steht im Protokoll und wird beim nächsten Durchlauf mitgerechnet. Du passt selbst an.");
+    add ("Navigation",
+         "Oben stehen die Hauptreiter Mix, Master, Profile, Kanäle und Labor. Darunter erscheinen die Unterpunkte: Mix > Stimme, Master > Simulation, Profile > Referenzen und Lernen, Kanäle > Phase & Summe. "
+         "Das Fenster lässt sich in der Größe ziehen. Die Trennlinie über \"Ideen & Vorschläge\" (links unten) lässt sich nach oben und unten ziehen.\n\n"
+         "Ob ein Plugin-Fenster in FL Studio vor oder hinter dem Hauptfenster liegt, steuert FL Studio, nicht das Plugin.");
+    add ("Simulation: Auto, Handy, Strandbox, Kopfhörer, PA",
+         "Unter Master > Simulation siehst du die Vorhersage, was auf einem Gerät pro Frequenz leiser wird oder fehlt, auch durch Mono. Das ändert deinen Ton nicht. "
+         "\"Probehören\" färbt den Ton so, wie das Gerät klingen würde. Es ist nur zum Hören und standardmäßig aus. VOR DEM EXPORT AUSSCHALTEN. Es wird nicht im Projekt gespeichert.\n\n"
+         "Die Geräte sind typische Näherungen, keine Messung deines echten Autos oder deiner Box. Sie zeigen die Richtung, ein Hörtest bleibt nötig.");
+    add ("Phase, Mono, Übersteuern, Summe",
+         "Unter Kanäle > Phase & Summe: Mono-Verlust (Bass unter 120 Hz sollte mono sein, Breite nur in den Höhen), gegenphasige Kanäle, Übersteuern je Spur und Bereiche, in denen sich die Summe zu voll füllt. "
+         "Der Hinweis auf Auslöschung im Bass (z. B. Kick gegen Bass) ist eine Schätzung aus den Pegeln: höre mit dem Ø-Schalter (Polarität) gegen, weil auch Fader und Sends den Wert beeinflussen. "
+         "Echte Phasenmessung zwischen zwei Spuren braucht den Ton selbst und ist in dieser Version nicht eingebaut.\n\n"
+         "Damit Kanäle einzeln erkannt werden, braucht jede Spur einen Abbassy Connector. Ohne Namen bekommt der Kanal eine Nummer (z. B. Shaker 2).");
+    add ("Lernen: deine Schwachstellen",
+         "Nach jedem Durchlauf protokolliert das Tool, was bei Mix und Master auffällt, und zählt über mehrere Songs. Unter Profile > Lernen siehst du, was bei mehreren Songs wiederkehrt, mit einer Vorlage mit konkreten Reglerwerten und einer Übung. "
+         "Ein Song zählt mit seinem ersten Durchlauf (deine Gewohnheit); wenn es im letzten Durchlauf weg ist, gilt es als im Mix behoben. Ein neuer Song beginnt mit \"Alles zurücksetzen\" oder nach über 6 Stunden Pause.\n\n"
+         "Die Datei liegt im Datenordner unter Lernen/Lernprotokoll.md. Grenze: Das Tool schließt aus dem Signal (z. B. zu viel Dynamik) auf zu wenig Kompression, es sieht nicht, welche Plugins du benutzt hast.");
+    add ("Hall und Delay richtig einrichten",
+         "Setze einen Abbassy Connector auf die Return-Spur des Halls oder Delays selbst, ans Ende der Kette, mit der Rolle \"Hall / Delay (Return)\". "
+         "Die Hauptstimme bekommt auf ihrer eigenen Spur einen Connector mit der Rolle Stimme. Dann kann das Tool Menge, Hochpass, Tiefpass und Zeitwerte nach Tempo vorschlagen.");
+    add ("Kompressor-Regler bei FabFilter Pro-C 2",
+         "Makeup: der obere Drehregler neben AUTO GAIN (in dB). Wenn du Makeup von Hand setzt, Auto Gain ausschalten. Mix: die Zahl unten links (in %, 100 % = nur komprimiert, bei Parallelkompression z. B. 30 %). "
+         "Input Level steht auf 0 dB, Output Level ändere nicht zusätzlich, sonst stimmen die genannten Pegel nicht mehr.");
     return t;
 }
 

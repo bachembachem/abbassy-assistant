@@ -438,8 +438,15 @@ int main (int argc, char** argv)
         pump (3000);
         shot ("ui19_simulation.png");
         check (proc.simDevice.load() == -1, "Probehoeren ist standardmaessig aus");
+        check (click (juce::String::fromUTF8 ("Kan\xc3\xa4le")), "Hauptreiter Kanaele");
+        check (click ("Phase & Summe"), "Reiter Phase und Summe");
+        shot ("ui19_phase.png");
+        check (click ("Profile"), "Hauptreiter Profile");
+        check (click ("Lernen"), "Reiter Lernen");
+        shot ("ui19_lernen.png");
         check (click ("Profile"), "Reiter Profile");
         check (click ("Mix"), "zurueck zu Mix");
+        shot ("ui19_mix.png");
         check (click ("?"), "Hilfe oeffnen");
         shot ("ui18_hilfe.png");
         check (click ("Schlie\u00dfen") || true, "Hilfe schliessen");

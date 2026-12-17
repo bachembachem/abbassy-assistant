@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Simulation.h"
+#include "Core/Learn.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <array>
@@ -79,6 +80,11 @@ public:
     }
     void clearPasses() { { const juce::ScopedLock sl (passLock); passes.clear(); } passFrozen = false; ++passCount; }
     void discardLastPass() { { const juce::ScopedLock sl (passLock); if (! passes.empty()) passes.pop_back(); if (passes.empty()) passFrozen = false; } ++passCount; }
+    // --- Lernbereich: Schwachstellen je Durchlauf protokollieren
+    void addLearnForPass (double stamp, const afg::Report& rep);   // Mix- und Master-Auffälligkeiten dieses Durchlaufs
+    afg::LearnLog getLearn() const { const juce::ScopedLock sl (learnLock); return learnLog; }
+    void newLearnSong() { const juce::ScopedLock sl (learnLock); learnLog.newSong(); }
+    juce::File learnDirectory() const { return profiles.rootDirectory().getChildFile ("Lernen"); }
     void notePassEnd() { passEndRequested = true; }   // vor dem Zurücksetzen: Stand des Durchlaufs sichern
     std::atomic<bool> showTarget { true }, showMine { true }, showLive { true };   // Kurven im Frequenzbild
     std::atomic<int> layoutLeftW { 262 }, layoutRightW { 336 };   // Breite der Seitenbereiche (verschiebbar)
@@ -167,6 +173,9 @@ private:
     std::vector<float> fifoL, fifoR;
     std::atomic<bool> resetRequested { false };
     std::atomic<bool> passEndRequested { false };
+    mutable juce::CriticalSection learnLock;
+    afg::LearnLog learnLog;
+    double lastLearnStamp = 0.0;
     mutable juce::CriticalSection passLock;
     std::vector<PassData> passes;
     std::array<std::atomic<float>, kLaborSeconds> laborEnv;

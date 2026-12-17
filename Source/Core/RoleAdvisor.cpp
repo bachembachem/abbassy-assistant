@@ -181,6 +181,22 @@ CompSettings compressorFor (int role, float peakDb, float reductionDb, float bpm
     return c;
 }
 
+std::string pairReason (int trig, int target)
+{
+    auto isBass = [] (int r) { return r == RoleBass || r == Role808; };
+    if (trig == RoleKick && target == RoleBass)
+        return "Kick und Bass teilen sich den Bereich 40 bis 100 Hz. Die Kick bekommt den Vorrang, weil sie kurz ist; der Bass darf danach sofort zurückkommen, deshalb kurzes Release.";
+    if (trig == RoleKick && target == Role808)
+        return "Kick und 808 liegen fast im gleichen Ton- und Zeitbereich. Beim 808 ist das Ducken nötig, sonst addieren sich beide zu einem Brei im Tiefbass; Release etwas länger als beim normalen Bass.";
+    if (trig == RoleTabla && isBass (target))
+        return "Die Tabla hat ihren Schlag und die Resonanz (Bayan) im Bass-Bereich. Ein kurzes Ducken lässt den Schlag durch, ohne dass der Bass sichtbar pumpt.";
+    if (trig == RoleDholak && isBass (target))
+        return "Der Bayan (tiefe Seite) der Dholak liegt im Bass-Bereich. Ducke den Bass nur leicht (2 bis 3 dB), damit die Dholak sich durchsetzt, aber der Bass trägt.";
+    if (trig == RoleVocal)
+        return "Die Stimme soll vor der Begleitung stehen. Weniger Reduktion (2 bis 3 dB) und weiches Knie, damit man das Ducken nicht hört.";
+    return "Das Ducken schafft Platz genau dann, wenn der Auslöser spielt, und lässt die Spur sonst unverändert. Ein normaler EQ würde den Platz dauerhaft wegnehmen.";
+}
+
 std::string describe (const CompSettings& c)
 {
     // Drei kurze Zeilen, damit nichts mitten in einem Wert umbricht
@@ -189,6 +205,9 @@ std::string describe (const CompSettings& c)
                   + fmt (c.kneeDb, 0) + " dB  ·  Makeup " + signedFmt (c.makeupDb, 1) + " dB";
     if (c.parallel)
         s += "\nAnteil " + fmt (c.mixPct, 0) + " %  (Mix-Regler)";
+    if (hasInstalledPlugin ("Pro-C"))
+        s += std::string ("\nFabFilter Pro-C 2: Makeup = oberer Regler neben AUTO GAIN (Auto Gain AUS, Wert in dB), Mix = Zahl unten links (nur in %), ")
+           + "Output nicht zusätzlich ändern, Input Level auf 0 dB lassen.";
     return s;
 }
 
@@ -504,14 +523,19 @@ void adviseSidechain (Report& rep, const Snapshot& master, const std::vector<Cha
         v.track = tgt; v.tool = "Sidechain"; v.slot = p.target->slot;
         v.severity = (float) p.severity;
         v.action = tgt + " per Sidechain von " + trig + " ducken";
-        v.detail = "Ratio " + fmt (ratio, 0) + ":1  ·  Attack " + fmt (attack, 0) + " ms  ·  Release " + fmt (release, 0) + " ms  ·  Knee "
-                 + (voice ? "6" : "0") + " dB  ·  Threshold Startwert " + fmt (startThr, 1) + " dB, dann so einstellen, dass " + (voice ? "2 bis 3" : "3 bis 6")
-                 + " dB Gain Reduction angezeigt werden";
+        const bool lowPair = p.group == 0;
+        v.detail = "Auslöser (Sidechain-Eingang): " + trig + "  ·  gedrückt wird: " + tgt
+                 + "\nThreshold Startwert " + fmt (startThr, 1) + " dB  ·  Ratio " + fmt (ratio, 0) + ":1  ·  Attack " + fmt (attack, 0) + " ms"
+                 + "\nRelease " + fmt (release, 0) + " ms  ·  Knee " + (voice ? "6" : "0") + " dB  ·  Ziel: " + (voice ? "2 bis 3" : "3 bis 6")
+                 + " dB Gain Reduction"
+                 + "\nSidechain-Filter: Hochpass " + (lowPair ? "60" : "150") + " Hz  ·  Anteil (Mix) 100 %"
+                 + (voice ? "  ·  besser als Dynamik-EQ nur bei 500 Hz bis 2 kHz" : "");
         v.why = trig + " und " + tgt + " spielen in " + pct (p.overlap) + " der Zeit gleichzeitig im Bereich " + groupText[p.group]
               + " und beide tragen dort deutlich zum Gesamtmix bei. Wenn beide zusammen laufen, verdecken sie sich gegenseitig"
               + (p.group == 0 ? " und fressen Headroom im Tiefbass." : " und die Verständlichkeit leidet.")
               + " In FL Studio: Sende den Kanal von " + trig + " per Send auf den Kanal von " + tgt + " und stelle im Kompressor dort den Sidechain-Eingang auf diesen Kanal. "
-              + (voice ? "Besser noch als Multiband- oder Dynamic-EQ nur im Bereich 500 Hz bis 2 kHz. " : "") + "Release passt zu " + tempoNote (bpm) + ".";
+              + (voice ? "Besser noch als Multiband- oder Dynamic-EQ nur im Bereich 500 Hz bis 2 kHz. " : "") + "Release passt zu " + tempoNote (bpm) + ". "
+              + pairReason (p.trig->role, p.target->role);
         rep.advice.push_back (v);
     }
 }
@@ -594,7 +618,10 @@ void adviseEffects (Report& rep, const Snapshot& master, const std::vector<Chann
         v.area = Advice::Area::Idea; v.id = "fx:timing"; v.track = fx->name; v.tool = "Hall / Delay"; v.severity = 2.0f;
         v.action = "Zeitwerte passend zum Tempo";
         v.detail = "Delay: 1/4 = " + fmt (beat, 0) + " ms  ·  1/8 = " + fmt (beat / 2.0f, 0) + " ms  ·  1/8 punktiert = " + fmt (beat * 0.75f, 0)
-                 + " ms  ·  Hall: Pre-Delay " + fmt (std::clamp (beat / 16.0f, 15.0f, 40.0f), 0) + " ms, Decay etwa " + fmt (2.0f * beat / 1000.0f, 1) + " s";
+                 + " ms\nHall: Pre-Delay " + fmt (std::clamp (beat / 16.0f, 15.0f, 40.0f), 0) + " ms  ·  Decay " + fmt (2.0f * beat / 1000.0f, 1)
+                 + " s  ·  Size mittel (40 bis 60 %)  ·  Diffusion 70 %\nDamping / High-Cut 7 kHz  ·  Low-Cut 200 Hz  ·  Early Reflections leise  ·  Mix/Wet 100 % (Return)"
+                 + "\nDelay: Feedback 25 %  ·  Filter 4 bis 6 kHz  ·  Mix 100 % (Return)"
+                 + "\nValhalla Room: Predelay, Decay, Size, Diff, HighCut, LowCut  ·  Fruity Reverb 2: Predelay, Room size, Diffusion, Decay, Low cut, High cut, Dry/Wet  ·  Fruity Delay 3: Time, Feedback, Cutoff";
         v.why = "Delay-Zeiten im Takt verschmelzen mit dem Rhythmus, statt ihn zu stören. Ein kurzes Pre-Delay hält die Stimme vor dem Hall, und ein Decay von etwa zwei Schlägen "
                 "klingt aus, bevor die nächste Zeile beginnt (" + tempoNote (bpm) + "). Das sind Startwerte zum Hören.";
         rep.advice.push_back (v);
@@ -626,6 +653,16 @@ void polish (Advice& a)
     a.headline = a.action;
     a.fix.clear();
     a.more = a.why;
+    if (a.tool == "Sidechain")
+        a.more += " Warum Sidechain und kein normaler EQ: Der EQ nimmt den Platz dauerhaft weg, der Sidechain nur dann, wenn der Auslöser wirklich spielt. Wenn beide Spuren dauernd gleichzeitig klingen, ist ein EQ (Platz zuweisen) die bessere Wahl; bei kurzen Schlägen wie Kick oder Tabla ist Sidechain besser.";
+    else if (a.tool == "Dynamischer EQ")
+        a.more += " Warum dynamischer EQ und kein statischer: Der Eingriff passiert nur, wenn die Stimme singt, sonst bleibt die Begleitung voll. Ein statischer EQ würde die Begleitung immer dünner machen.";
+    else if (a.tool == "Kompressor" || a.tool == "Parallel-Kompressor")
+        a.more += " Warum Kompressor: Er verkleinert die Unterschiede zwischen leisen und lauten Stellen, das macht die Spur dichter und stabiler. Parallelkompression (Mix 25 bis 35 %) ist besser, wenn die Spitzen erhalten bleiben sollen und nur die leisen Anteile hochkommen sollen.";
+    else if (a.tool == "Hall / Delay")
+        a.more += " Warum ein Rückweg (Return): Mehrere Spuren teilen sich einen Raum, das klingt zusammenhängend. Hall direkt in jede Spur würde mehr Rechenleistung kosten und den Raum uneinheitlich machen.";
+    else if (a.tool == "Stereo")
+        a.more += " Warum Stereo-Eingriff: Breite entsteht aus Unterschieden zwischen links und rechts; zu viel davon verschwindet in Mono (Handy, Strandbox). Breite deshalb nur in den Höhen.";
 
     std::string body = a.action, who = a.track;
     if (startsWith (body, "Auf "))

@@ -12,6 +12,7 @@
 #include "Profile.h"
 #include "Roles.h"
 #include "Simulation.h"
+#include "Learn.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (! (cond)) { std::printf ("FEHLER: %s  (%s:%d)\n", msg, __FILE__, __LINE__); ++failures; } } while (0)
@@ -529,6 +530,30 @@ int main()
         for (size_t pos = 0; pos < x.size(); pos += 480) an.process (x.data() + pos, x.data() + pos, 480);
         CHECK (an.snapshot().clipCount == 4, "Analyzer zählt zwei Stellen je Kanal (links und rechts)");
         // Kanalnamen: ohne Namen wird nummeriert
+    }
+
+
+    // 1.9: Lernbereich
+    {
+        afg::Report r1; afg::Advice a; a.id = "dyn:3"; a.severity = 8; r1.advice.push_back (a);
+        afg::Advice e; e.id = "eq:200-315"; e.severity = 6; e.bandLo = 9; e.bandHi = 11; e.mixGainDb = -3.0f; r1.advice.push_back (e);
+        afg::Advice g; g.id = "eq:ok"; g.isGood = true; r1.advice.push_back (g);
+        const auto cats = afg::categoriesOf (r1, 0);
+        CHECK (cats.count ("comp") == 1 && cats.count ("mud") == 1 && cats.size() == 2, "Kategorien aus Hinweisen");
+        afg::LearnLog log;
+        const int s1 = log.newSong();
+        afg::LearnEntry a1; a1.stamp = 1000; a1.songId = s1; a1.cats = cats; a1.style = "Mahali"; log.add (a1);
+        afg::LearnEntry a2; a2.stamp = 2000; a2.songId = s1; a2.cats["mud"] = 5.0f; a2.style = "Mahali"; log.add (a2);
+        const int s2 = log.newSong();
+        afg::LearnEntry b1; b1.stamp = 3000; b1.songId = s2; b1.cats = cats; b1.style = "Mahali"; log.add (b1);
+        const auto st = log.stats();
+        bool compTwo = false, compFixed = false;
+        for (auto& x : st) if (x.id == "comp") { compTwo = x.songsSeen == 2; compFixed = x.fixedCount == 1; }
+        CHECK (compTwo, "Kompression fiel in 2 Songs auf");
+        CHECK (compFixed, "Kompression wurde im 1. Song behoben");
+        const auto back = afg::LearnLog::parse (log.serialise());
+        CHECK (back.entries.size() == 3 && back.stats().size() == st.size(), "Lernprotokoll lässt sich speichern und laden");
+        CHECK (log.markdown().find ("Parallelkompression") != std::string::npos, "Lernprotokoll enthält Vorlage");
     }
 
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");

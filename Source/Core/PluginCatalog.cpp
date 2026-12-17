@@ -96,6 +96,7 @@ bool installedContains (const char* match)
 
 void setInstalledPlugins (const std::vector<std::string>& names) { gInstalled = names; }
 const std::vector<std::string>& installedPlugins() { return gInstalled; }
+bool hasInstalledPlugin (const char* f) { return installedContains (f); }
 
 std::vector<std::string> parsePluginList (const std::string& text)
 {
@@ -126,6 +127,24 @@ std::string toolDescription (ToolKind kind)
     return entryFor (kind).type;
 }
 
+namespace
+{
+// Gute Plugins, die der Nutzer vielleicht nicht besitzt (nur Hinweis, nie Voraussetzung)
+struct Extra { ToolKind kind; const char* match; const char* display; };
+const Extra kExtras[] = {
+    { ToolKind::Reverb, "valhalla", "Valhalla Room oder VintageVerb" },
+    { ToolKind::Delay, "valhalla", "Valhalla Delay" },
+    { ToolKind::Compressor, "cla-76", "Waves CLA-76" },
+    { ToolKind::ParallelCompressor, "pro-c", "FabFilter Pro-C 2 (Regler Mix)" },
+    { ToolKind::EqParametric, "pro-q", "FabFilter Pro-Q 4" },
+    { ToolKind::Limiter, "pro-l", "FabFilter Pro-L 2" },
+    { ToolKind::SoftClipper, "saturn", "FabFilter Saturn 2" },
+    { ToolKind::Imager, "s1", "Waves S1 Stereo Imager" },
+    { ToolKind::BassMono, "multipass", "Kilohertz Multipass" },
+    { ToolKind::Sidechain, "pro-c", "FabFilter Pro-C 2 (Sidechain-Eingang)" },
+};
+}
+
 std::string recommendTool (ToolKind kind)
 {
     const auto& e = entryFor (kind);
@@ -133,10 +152,18 @@ std::string recommendTool (ToolKind kind)
         return {};
     if (kind == ToolKind::Level)
         return "Werkzeug: Pegel-Regler im Abbassy Connector";
+    std::string main;
     for (auto& c : e.candidates)
-        if (installedContains (c.match))
-            return std::string ("Werkzeug: ") + e.type + ", z. B. " + c.display;
-    return std::string ("Werkzeug: ") + e.type + ", z. B. " + e.stock;
+        if (installedContains (c.match)) { main = std::string ("Werkzeug: ") + e.type + ", z. B. " + c.display; break; }
+    if (main.empty())
+        main = std::string ("Werkzeug: ") + e.type + ", z. B. " + e.stock + " (FL Studio)";
+    for (auto& x : kExtras)
+        if (x.kind == kind && ! installedContains (x.match))
+        {
+            main += std::string ("  ·  Alternative (nicht in deiner Liste): ") + x.display;
+            break;
+        }
+    return main;
 }
 
 ToolKind kindOfAdvice (const std::string& tool, const std::string& shape, const std::string& action)

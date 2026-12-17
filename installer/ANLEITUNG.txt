@@ -40,6 +40,14 @@ Ohne FL Studio testen: "Abbassy Assistant.app" ist die eigenständige Version.
 (Rechtsklick > Öffnen. Dort wird nur das Audio-Eingangssignal analysiert.)
 
 
+NEU in 1.9.0
+- Durchlaeufe: Der Stand friert nach Stopp, Stille oder Neustart ein. Knoepfe "Einen Schritt zurueck" und "Alles zuruecksetzen".
+- Neuer Knopf "Nah dran" auf jeder Karte.
+- Unterpunkte: Mix > Stimme, Master > Simulation, Profile > Referenzen und Lernen, Kanaele > Phase & Summe.
+- Simulation: Auto, Handy, JBL-Box, Overears, PA. "Probehoeren" ist nur zum Hoeren und muss VOR DEM EXPORT AUS sein.
+- Lernen: Schwachstellen-Protokoll im Datenordner (Ordner "Lernen").
+- WICHTIG: Beide Plugins (Assistant und Connector) ersetzen, sonst passen sie nicht zusammen. Danach in FL Studio die Plugins neu scannen.
+
 NEU in 1.8.0
 - Reiter "Referenzen": Songs mit Zweck (Gesamt / Beat / Stimme), Vorher/Nachher-Paare, Notiz zum Stil, Instrument aus einer Referenz uebernehmen.
 - Reiter "Stimme" und "Labor". Das Fragezeichen oeffnet die Hilfe mit Suche.

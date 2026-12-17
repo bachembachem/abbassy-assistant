@@ -3,6 +3,19 @@
 Schema: **Hauptversion.Neue Funktion.Fehlerkorrektur**, zum Beispiel 1.3.0 (neue Funktion) und 1.3.1 (nur Fehler behoben).
 Jede veröffentlichte Version steht unter *Releases* auf GitHub und bleibt dauerhaft zum Download erhalten.
 
+## 1.9.0
+Wichtig: Beide Plugins (Assistant und Connector) auf 1.9.0 aktualisieren. Der gemeinsame Speicher hat sich geändert, eine Mischung aus 1.8 und 1.9 funktioniert nicht.
+- **Durchläufe**: Ein Durchlauf endet bei Stopp, nach etwa 10 s Stille oder wenn der Song von vorn startet. Dann friert der Stand ein (auch bei geschlossenem Fenster), bis der nächste Durchlauf genug Daten hat. Ab dem 2. Durchlauf steht auf jeder Karte: neu, noch da, besser oder schlechter. Zwei Knöpfe: "Einen Schritt zurück" (letzten Durchlauf verwerfen) und "Alles zurücksetzen". Sortiert wird erst am Ende eines Durchlaufs.
+- **Nah dran**: neuer mittlerer Knopf mit Auswahl (zu laut, zu leise, noch zu spitz, zu viel, zu wenig, Spitzen noch da) oder eigenem Text. Die Karte bleibt, der Grund steht im Protokoll.
+- **Navigation**: Hauptreiter Mix, Master, Profile, Kanäle, Labor, darunter Unterpunkte (Mix > Stimme, Master > Simulation, Profile > Referenzen und Lernen, Kanäle > Phase & Summe). Die Mindestgröße des Fensters ist jetzt 1000 x 640.
+- **Simulation** (Master): Vorhersage für Auto, Handy, JBL/Strandbox, Overears und Club/PA (was pro Frequenz leiser wird oder fehlt, auch durch Mono). "Probehören" färbt den Ton wie das Gerät, nur zum Hören, standardmäßig aus, wird nicht im Projekt gespeichert. Typische Näherungen, keine Messung echter Geräte.
+- **Phase & Summe** (Kanäle): Mono-Verlust (Master), gegenphasige Kanäle, Übersteuern je Spur, "Summe füllt sich voll" und eine Schätzung für Auslöschung im Bass zwischen zwei Spuren. Dafür meldet der Connector jetzt Korrelation, Seitenanteil je Band und Übersteuern.
+- **Lernen** (Profile): protokolliert nach jedem Durchlauf die Schwachstellen (Mix und Master), zählt über mehrere Songs und zeigt Vorlagen mit konkreten Reglerwerten und einer Übung. Datei: `Lernen/Lernprotokoll.md` im Datenordner.
+- **Kanalnamen**: Kanäle ohne Namen werden je Rolle nummeriert (Shaker 2). Karten nennen bei mehreren Kanälen einer Rolle den lautesten.
+- "+ Neuer Stil" im Stil-Menü und im Reiter Referenzen. Referenzen klarer beschriftet (gilt je Stil, "Das nutzt der Assistant"; die Notiz wird nur gespeichert, nicht ausgewertet). "Ideen & Vorschläge" hat wieder eine verschiebbare Trennlinie.
+- Konkretere Hinweise: Sidechain mit Auslöser, Threshold, Ratio, Attack, Release, Gain Reduction, Filter und Begründung je Paar (Kick-Bass, Kick-808, Tabla-Bass, Dholak-Bass, Stimme). Hall/Delay mit allen Reglern. FabFilter Pro-C 2: Makeup, Mix, Auto Gain. Das (i) erklärt, warum dieses Werkzeug und nicht ein anderes. Plugin-Alternativen mit "nicht in deiner Liste".
+- Fehler behoben: "EQ absenken" bei Shelf mit positivem Wert, Lautheits-Hinweise bei Stille ("+61 dB"), zwei widersprüchliche Lautheits-Hinweise, "Prozentpunkte" bei der Breite, Dynamik-Hinweis ohne Handlung.
+
 ## 1.8.0
 Wichtig: Beide Plugins (Assistant und Connector) auf 1.8.0 aktualisieren.
 - "Ideen & Vorschläge" steht wieder unten links. Das Fenster ist mindestens 1280 x 780 groß, damit alle Reiter Platz haben.
