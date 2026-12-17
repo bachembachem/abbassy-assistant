@@ -77,7 +77,8 @@ Report analyse (const Snapshot& mine, const Target& target, const std::string& t
     if (! target.valid)
         return rep;
 
-    rep.enoughData = mine.valid && mine.durationSec >= kMinAnalysedSeconds;
+    // Stille (nach Stopp) oder zu leises Signal: keine Hinweise rechnen (sonst z. B. "Limiter-Gain +61 dB")
+    rep.enoughData = mine.valid && mine.durationSec >= kMinAnalysedSeconds && mine.lufs > -50.0f;
     if (! mine.valid)
         return rep;
 
@@ -293,12 +294,12 @@ Report analyse (const Snapshot& mine, const Target& target, const std::string& t
         }
 
         const float dl = mine.lra - target.lra;
-        if (std::fabs (dl) > 2.5f && mine.lra > 0.0f)
+        if (std::fabs (dl) > 2.5f && mine.lra > 0.0f && mine.durationSec >= 90.0)   // LRA erst nach 1:30 Messung aussagekräftig
         {
             Advice d;
             d.area = Advice::Area::Master; d.track = track; d.tool = "Dynamik"; d.id = "master:lra";
             d.severity = std::fabs (dl);
-            d.action = dl > 0 ? "Lautstärkeverlauf ausgleichen" : "Mehr Dynamik zwischen den Parts";
+            d.action = dl > 0 ? "Bus-Kompressor auf Summe: Ratio 1,5:1 bis 2:1, Attack 30 ms, Release auto, 1 bis 2 dB Gain Reduction" : "Strophen um 1 bis 2 dB leiser automatisieren (Fader der Strophen-Spuren)";
             d.why = "Lautheitsbereich (LRA): " + fmt (mine.lra, 1) + " LU statt " + fmt (target.lra, 1) + " LU. "
                   + (dl > 0 ? "Leise und laute Parts liegen weiter auseinander als in deinen Referenzen. Ein Bus-Kompressor oder Automation kann das glätten."
                             : "Dein Song ist gleichmäßiger als die Referenzen. Strophen etwas leiser oder Refrains mehr abheben.");

@@ -221,20 +221,12 @@ void advisePairs (Report& rep, const Snapshot& master, const Profile* profile)
         return;
     const std::string src = "In deinen " + std::to_string (pl.count) + " Vorher/Nachher-Paaren";
 
-    const float target = master.lufs + pl.dLufs;
-    if (std::fabs (pl.dLufs) >= 0.8f)
-    {
-        Advice a;
-        a.area = Advice::Area::Master;
-        a.id = "pair:lufs";
-        a.track = "Master";
-        a.tool = "Limiter";
-        a.severity = 3.0f + std::fabs (pl.dLufs);
-        a.action = "Lautheit um " + fmt (std::fabs (pl.dLufs), 1) + " dB " + (pl.dLufs > 0 ? "anheben" : "senken") + " (Ziel etwa " + fmt (target, 1) + " LUFS)";
-        a.why = src + " hat der Ingenieur die Lautheit im Schnitt um " + sgn (pl.dLufs, 1) + " LU verändert, die Spitzen um " + sgn (pl.dTruePeak, 1)
-                + " dB. Dein Mix liegt aktuell bei " + fmt (master.lufs, 1) + " LUFS.";
-        rep.advice.push_back (a);
-    }
+    // Nur EIN Lautheits-Hinweis: der Master-Plan (Advisor.cpp) nennt das absolute Ziel aus dem Profil.
+    // Der gelernte Unterschied aus den Paaren wird dort nur als Hintergrund ergänzt.
+    for (auto& adv : rep.advice)
+        if (adv.id == "master:loudness" && ! adv.isGood && std::fabs (pl.dLufs) >= 0.8f)
+            adv.why += " " + src + " hat der Ingenieur die Lautheit im Schnitt um " + sgn (pl.dLufs, 1) + " LU verändert (Spitzen "
+                       + sgn (pl.dTruePeak, 1) + " dB). Das Ziel oben ist der absolute Wert deiner Referenzen, nicht Pegel plus Unterschied.";
     const char* names[4] = { "Tiefbass und Bass (25 bis 100 Hz)", "untere Mitten (125 bis 400 Hz)", "Mitten (500 Hz bis 2 kHz)", "Höhen (über 2,5 kHz)" };
     const char* fix[4] = { "Low-Shelf %s dB ab 100 Hz", "Bell %s dB bei 250 Hz, Q 0,7", "Bell %s dB bei 1,2 kHz, Q 0,6", "High-Shelf %s dB ab 4 kHz" };
     for (int g = 0; g < 4; ++g)
@@ -263,7 +255,8 @@ void advisePairs (Report& rep, const Snapshot& master, const Profile* profile)
         a.track = "Master";
         a.tool = "Stereo";
         a.severity = 2.0f + std::fabs (pl.dWidth) * 0.2f;
-        a.action = std::string ("Stereobreite ") + (pl.dWidth > 0 ? "um etwa " : "um etwa ") + fmt (std::fabs (pl.dWidth), 0) + " Prozentpunkte " + (pl.dWidth > 0 ? "erhöhen" : "verringern");
+        a.action = std::string ("Imager: Regler Width (Waves S1: Stereo Width) ") + (pl.dWidth > 0 ? "etwas erhöhen" : "etwas senken")
+                   + ", bis das Tool etwa " + fmt (std::clamp (master.widthPct + pl.dWidth, 0.0f, 100.0f), 0) + " % Breite zeigt";
         a.why = src + " hat der Ingenieur die Breite im Schnitt um " + sgn (pl.dWidth, 0) + " Prozentpunkte verändert (Bass unter 120 Hz: " + sgn (pl.dLowWidth, 0)
                 + "). Dein Mix liegt aktuell bei " + fmt (master.widthPct, 0) + " %.";
         rep.advice.push_back (a);

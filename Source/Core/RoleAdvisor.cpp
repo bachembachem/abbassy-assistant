@@ -1,3 +1,4 @@
+#include <cctype>
 #include <cstdio>
 #include <algorithm>
 #include <cmath>
@@ -627,7 +628,15 @@ void polish (Advice& a)
     if (isEq)
     {
         if (who.empty()) who = "Summe";
-        const bool cut = body.find ('-') != std::string::npos && ! startsWith (body, "Hochpass") && ! startsWith (body, "Tiefpass");
+        bool cut = false;   // Vorzeichen des ersten dB-Werts entscheidet (nicht der Bindestrich in "Low-Shelf")
+        for (size_t i = 0; i + 1 < body.size(); ++i)
+            if ((body[i] == '-' || body[i] == '+') && std::isdigit ((unsigned char) body[i + 1]))
+            {
+                cut = body[i] == '-';
+                break;
+            }
+        if (startsWith (body, "Hochpass") || startsWith (body, "Tiefpass"))
+            cut = false;
         const bool filter = startsWith (body, "Hochpass") || startsWith (body, "Tiefpass");
         a.headline = who + ": " + (filter ? (startsWith (body, "Hochpass") ? "Hochpass setzen" : "Tiefpass setzen") : (cut ? "EQ absenken" : "EQ anheben"));
         a.fix = body;

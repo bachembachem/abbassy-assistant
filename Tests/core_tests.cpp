@@ -11,6 +11,7 @@
 #include "Dsp.h"
 #include "Profile.h"
 #include "Roles.h"
+#include "Simulation.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (! (cond)) { std::printf ("FEHLER: %s  (%s:%d)\n", msg, __FILE__, __LINE__); ++failures; } } while (0)
@@ -422,10 +423,13 @@ int main()
 
         afg::Snapshot master; master.valid = true; master.durationSec = 60; master.lufs = -13.0f; master.bandDb = afg::makeBandArray (-40.0f);
         afg::Report rep; rep.enoughData = true;
+        afg::Advice la; la.id = "master:loudness"; la.action = "Limiter-Gain +3,0 dB"; la.why = "Ziel.";
+        rep.advice.push_back (la);
         afg::advisePairs (rep, master, &q);
-        bool lufs = false, hf = false;
-        for (auto& a : rep.advice) { if (a.id == "pair:lufs") lufs = true; if (a.id == "pair:band3") hf = true; }
-        CHECK (lufs && hf, "Master-Ideen aus Vorher/Nachher");
+        bool lufs = false, hf = false; int loud = 0;
+        for (auto& a : rep.advice) { if (a.id == "pair:lufs") lufs = true; if (a.id == "master:loudness") ++loud; if (a.id == "pair:band3") hf = true; }
+        CHECK (! lufs && loud == 1 && hf, "Master-Ideen aus Vorher/Nachher, nur ein Lautheits-Hinweis");
+        CHECK (rep.advice[0].why.find ("absolute") != std::string::npos, "Paar-Unterschied nur als Hintergrund im Lautheits-Hinweis");
     }
     {
         // Stimme verdeckt: Gitarre dominiert im Präsenzbereich
@@ -456,6 +460,35 @@ int main()
         bool jump = false;
         for (auto& i : ideas) if (i.title.find ("1:00") != std::string::npos) jump = true;
         CHECK (jump, "Labor: Sprung bei 1:00 erkannt");
+    }
+
+
+    // 1.9: Geräte-Simulation und Shelf-Überschrift
+    {
+        afg::Snapshot m; m.valid = true; m.durationSec = 100; m.lufs = -12;
+        for (int b = 0; b < afg::kNumBands; ++b) { m.bandDb[(size_t) b] = -40.0f; m.bandWidth[(size_t) b] = 0.5f; }
+        const auto ph = afg::simulateDevice (m, 1);
+        CHECK (ph.valid, "Handy-Simulation gültig");
+        CHECK (ph.lowLossDb < -12.0f, "Handy: Bass fehlt deutlich");
+        NEAR (ph.sideLossDb, 10.0 * std::log10 (0.5), 0.1, "Handy: Mono-Verlust bei 50 % Seitenanteil");
+        const auto car = afg::simulateDevice (m, 0);
+        CHECK (car.lowLossDb > 0.0f, "Auto: Bass wird mehr");
+        CHECK (afg::deviceGainDb (1, 1000.0f) > -1.0f && afg::deviceGainDb (1, 1000.0f) < 6.0f, "Handy: 1 kHz bleibt");
+        afg::DeviceFilter f; f.prepare (48000.0); f.setDevice (1);
+        std::vector<float> l (48000), r (48000);
+        for (size_t i = 0; i < l.size(); ++i) { l[i] = r[i] = (float) (0.3 * std::sin (2.0 * kPi * 60.0 * (double) i / 48000.0)); }
+        f.process (l.data(), r.data(), (int) l.size());
+        double e = 0; for (size_t i = 24000; i < l.size(); ++i) e += (double) l[i] * l[i];
+        CHECK (e / 24000.0 < 0.0045 * 0.1, "Filter: 60 Hz wird auf dem Handy stark gedämpft");
+
+        afg::Advice a; a.action = "Auf Summe: Low-Shelf +1,0 dB ab 100 Hz"; a.track = "Summe";
+        afg::Report rep; rep.advice.push_back (a);
+        afg::finishReport (rep);
+        CHECK (rep.advice[0].headline.find ("anheben") != std::string::npos, "Low-Shelf +1,0 dB heisst anheben");
+        afg::Advice c; c.action = "Auf Bass: High-Shelf -2,0 dB ab 4 kHz"; c.track = "Bass";
+        afg::Report rep2; rep2.advice.push_back (c);
+        afg::finishReport (rep2);
+        CHECK (rep2.advice[0].headline.find ("absenken") != std::string::npos, "High-Shelf -2,0 dB heisst absenken");
     }
 
     if (failures == 0) std::puts ("Alle Prüfungen bestanden.");

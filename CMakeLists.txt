@@ -20,7 +20,8 @@ add_library(afg_core STATIC
     Source/Core/PluginCatalog.cpp
     Source/Core/ExtraAdvisor.cpp
     Source/Core/RoleAdvisor.cpp
-    Source/Core/Dsp.cpp)
+    Source/Core/Dsp.cpp
+    Source/Core/Simulation.cpp)
 target_include_directories(afg_core PUBLIC Source/Core)
 set_target_properties(afg_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
