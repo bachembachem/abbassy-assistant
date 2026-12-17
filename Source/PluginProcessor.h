@@ -106,10 +106,11 @@ public:
     {
         juce::int64 timeMs = 0;
         juce::String id, track, action;
-        int type = 0;                 // 0 = Erledigt, 1 = Nicht mein Stil
+        int type = 0;                 // 0 = Erledigt, 1 = Nicht mein Stil, 2 = Nah dran (Karte bleibt sichtbar)
         int bandLo = -1, bandHi = -1; // für das Rückgängigmachen des Lerneffekts
         float boost = 0.0f;           // wie stark die Toleranz angehoben wurde
         juce::String profile;
+        juce::String reason;          // nur bei type 2 ("Nah dran"): Grund
     };
     std::vector<LogEntry> getLog() const;
     void addLog (const LogEntry& e);

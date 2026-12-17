@@ -516,7 +516,9 @@ AdviceCard::AdviceCard (const afg::Advice& a) : advice (a)
     if (buttons)
     {
         addAndMakeVisible (doneButton);
+        addAndMakeVisible (nearButton);
         addAndMakeVisible (rejectButton);
+        nearButton.onClick = [this] { if (onNear) onNear(); };
         doneButton.setColour (juce::TextButton::buttonColourId, accent);
         doneButton.setColour (juce::TextButton::textColourOffId, bg);
         doneButton.onClick = [this] { if (onDone) onDone(); };
@@ -580,7 +582,10 @@ void AdviceCard::resized()
 {
     buildLayout ((float) getWidth() - 28.0f - (hasMore() ? 20.0f : 0.0f));
     auto r = getLocalBounds().reduced (12, 0).removeFromBottom (42).withTrimmedBottom (8);
-    doneButton.setBounds (r.removeFromLeft (r.getWidth() / 2 - 4));
+    const int w3 = (r.getWidth() - 16) / 3;
+    doneButton.setBounds (r.removeFromLeft (w3));
+    r.removeFromLeft (8);
+    nearButton.setBounds (r.removeFromLeft (w3));
     r.removeFromLeft (8);
     rejectButton.setBounds (r);
 }
@@ -666,12 +671,12 @@ void ProtocolView::paint (juce::Graphics& g)
         g.fillRoundedRectangle (row.toFloat(), 6.0f);
 
         const bool done = e.type == 0;
-        g.setColour (done ? good : accent);
+        g.setColour (e.type == 2 ? teal : done ? good : accent);
         g.fillEllipse ((float) row.getX() + 10.0f, (float) row.getY() + 12.0f, 7.0f, 7.0f);
         g.setColour (dim);
         g.setFont (font (11.0f));
         const auto t = juce::Time (e.timeMs);
-        g.drawText (t.formatted ("%H:%M") + "  ·  " + (done ? juce::String ("Erledigt") : juce::String ("Nicht mein Stil")),
+        g.drawText (t.formatted ("%H:%M") + "  ·  " + (e.type == 2 ? juce::String::fromUTF8 ("Nah dran: ") + e.reason : done ? juce::String ("Erledigt") : juce::String ("Nicht mein Stil")),
                     row.getX() + 24, row.getY() + 5, row.getWidth() - 120, 18, juce::Justification::centredLeft);
         g.setColour (text);
         g.setFont (font (12.5f));
@@ -727,6 +732,7 @@ void AdviceList::setAdvice (const std::vector<afg::Advice>& list)
         content.addAndMakeVisible (card);
         card->onDone = [this, a] { if (onDone) onDone (a); };
         card->onReject = [this, a] { if (onReject) onReject (a); };
+        card->onNear = [this, a] { if (onNear) onNear (a); };
     }
     layoutCards();
 }
@@ -820,6 +826,12 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     addAndMakeVisible (targetBox);
     profileBox.onChange = [this]
     {
+        if (profileBox.getSelectedId() == 9999)
+        {
+            rebuildProfileBox();          // Auswahl zurücksetzen, dann Namen abfragen
+            newProfileButton.onClick();
+            return;
+        }
         const int idx = profileBox.getSelectedId() - 1;
         if (juce::isPositiveAndBelow (idx, proc.profiles.size()))
         {
@@ -860,6 +872,20 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     };
     for (auto* s : { &splitLeft, &splitRight })
         addAndMakeVisible (s);
+    addAndMakeVisible (ideaBackdrop);
+    addAndMakeVisible (splitIdeas);
+    ideaBackdrop.paintFn = [this] (juce::Graphics& g)
+    {
+        g.fillAll (bg);
+        drawPanelTitle (g, juce::Rectangle<int> (0, 0, ideaBackdrop.getWidth(), 22), juce::String::fromUTF8 ("IDEEN & VORSCHLÄGE"));
+    };
+    splitIdeas.onStart = [this] { dragStartValue = ideaArea.getHeight(); };
+    splitIdeas.onDrag = [this] (int d)
+    {
+        const int total = std::max (1, leftArea.getHeight());
+        ideaFrac = (float) (dragStartValue - d) / (float) total;
+        resized(); repaint();
+    };
     leftW = proc.layoutLeftW.load();
     rightW = proc.layoutRightW.load();
     ideaFrac = proc.layoutIdeaFrac.load();
@@ -867,7 +893,7 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     splitLeft.onDrag = [this] (int d) { leftW = dragStartValue + d; resized(); repaint(); };
     splitRight.onStart = [this] { dragStartValue = rightW; };
     splitRight.onDrag = [this] (int d) { rightW = dragStartValue - d; resized(); repaint(); };
-    for (auto* s : { &splitLeft, &splitRight })
+    for (auto* s : { &splitLeft, &splitRight, &splitIdeas })
         s->onEnd = [this] { proc.layoutLeftW = leftW; proc.layoutRightW = rightW; proc.layoutIdeaFrac = ideaFrac; };
     addAndMakeVisible (freezeButton);
     freezeButton.setButtonText (juce::String::fromUTF8 ("Vorschläge einfrieren"));
@@ -882,9 +908,11 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
     addAndMakeVisible (adviceList);
     adviceList.onDone = [this] (const afg::Advice& a) { markDone (a); };
     adviceList.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    adviceList.onNear = [this] (const afg::Advice& a) { markNear (a); };
     addAndMakeVisible (ideaList);
     ideaList.onDone = [this] (const afg::Advice& a) { markDone (a); };
     ideaList.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    ideaList.onNear = [this] (const afg::Advice& a) { markNear (a); };
     addAndMakeVisible (protocolButton);
     protocolButton.onClick = [this] { showProtocol (! protocolView.isVisible()); };
     addChildComponent (protocolView);
@@ -906,10 +934,13 @@ AbbassyEditor::AbbassyEditor (AbbassyProcessor& p)
                                                   "Spiele den Song dafür einmal von Anfang bis Ende ab."));
     voicePanel.list.onDone = [this] (const afg::Advice& a) { markDone (a); };
     voicePanel.list.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    voicePanel.list.onNear = [this] (const afg::Advice& a) { markNear (a); };
     laborPanel.list.onDone = [this] (const afg::Advice& a) { markDone (a); };
     laborPanel.list.onReject = [this] (const afg::Advice& a) { learnReject (a); };
+    laborPanel.list.onNear = [this] (const afg::Advice& a) { markNear (a); };
     refPanel.onAddSongs = [this] (int purpose, int kind) { chooseSongs (purpose, kind); };
     refPanel.onAddPair = [this] { addPair(); };
+    refPanel.onNewStyle = [this] { newProfileButton.onClick(); };
     refPanel.onAddInstrument = [this] { addInstrument(); };
     refPanel.onChanged = [this] { rebuildTargetBox(); songList.updateContent(); songList.repaint(); };
     refPanel.onListen = [this] (int row)
@@ -1192,6 +1223,8 @@ void AbbassyEditor::rebuildProfileBox()
     profileBox.clear (juce::dontSendNotification);
     for (int i = 0; i < proc.profiles.size(); ++i)
         profileBox.addItem (utf8 (proc.profiles.get (i).name), i + 1);
+    profileBox.addSeparator();
+    profileBox.addItem (juce::String::fromUTF8 ("+ Neuer Stil …"), 9999);
     const int idx = currentProfileIndex();
     if (idx >= 0)
         profileBox.setSelectedId (idx + 1, juce::dontSendNotification);
@@ -1268,7 +1301,7 @@ void AbbassyEditor::updateTabVisibility()
     const bool channelsTab = proc.activeTab == ChannelTab;
     spectrum.setVisible (! profile && ! channelsTab);
     channelView.setVisible (channelsTab);
-    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &stepBackButton, &freezeButton, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &resetButton, &stepBackButton, &freezeButton, &ideaBackdrop, &splitIdeas, &autoResetButton, &adviceList, &ideaList, &protocolButton, &addMixButton,
                                                               &loadRefButton, &positionBar, &abA, &abB, &playButton, &loopButton,
                                                               &matchButton, &trimSlider })
         c->setVisible (! profile);
@@ -1507,6 +1540,52 @@ void AbbassyEditor::markDone (const afg::Advice& a)
     if (protocolView.isVisible()) protocolView.refreshList();
     showToast (juce::String::fromUTF8 ("Erledigt. Im Protokoll kannst du es rückgängig machen."));
     refresh();
+}
+
+void AbbassyEditor::markNear (const afg::Advice& a)
+{
+    juce::PopupMenu m;
+    const char* reasons[] = { "zu laut", "zu leise", "noch zu spitz", "zu viel", "zu wenig", "Spitzen noch da" };
+    for (int i = 0; i < 6; ++i)
+        m.addItem (i + 1, juce::String::fromUTF8 (reasons[i]));
+    m.addSeparator();
+    m.addItem (100, juce::String::fromUTF8 ("Eigener Text …"));
+    const auto advCopy = a;
+    auto store = [this, advCopy] (const juce::String& reason)
+    {
+        AbbassyProcessor::LogEntry e;
+        e.timeMs = juce::Time::currentTimeMillis();
+        e.id = utf8 (advCopy.id); e.track = utf8 (advCopy.track); e.action = utf8 (advCopy.action);
+        e.type = 2;
+        e.reason = reason;
+        proc.addLog (e);
+        if (protocolView.isVisible()) protocolView.refreshList();
+        showToast (juce::String::fromUTF8 ("Notiert: nah dran (") + reason + juce::String::fromUTF8 ("). Der nächste Durchlauf rechnet das mit. Die Karte bleibt."));
+        refresh();
+    };
+    juce::Component::SafePointer<AbbassyEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options(), [safe, reasons, store] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+        if (result >= 1 && result <= 6)
+        {
+            store (juce::String::fromUTF8 (reasons[result - 1]));
+            return;
+        }
+        auto* w = new juce::AlertWindow (juce::String::fromUTF8 ("Nah dran"), juce::String::fromUTF8 ("Was passt noch nicht?"), juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("grund", "", juce::String::fromUTF8 ("Dein Text"));
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton (juce::String::fromUTF8 ("Abbrechen"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([w, store] (int r)
+        {
+            if (r == 1)
+            {
+                const auto t = w->getTextEditorContents ("grund").trim();
+                store (t.isEmpty() ? juce::String::fromUTF8 ("ohne Text") : t);
+            }
+        }), true);
+    });
 }
 
 void AbbassyEditor::learnReject (const afg::Advice& a)
@@ -2293,7 +2372,6 @@ void AbbassyEditor::paint (juce::Graphics& g)
         {
             g.setColour (line);
             g.drawHorizontalLine (ideaArea.getY() - 5, (float) ideaArea.getX(), (float) ideaArea.getRight());
-            drawPanelTitle (g, juce::Rectangle<int> (ideaArea.getX(), ideaArea.getY(), ideaArea.getWidth(), 22), juce::String::fromUTF8 ("IDEEN & VORSCHLÄGE"));
         }
         g.setColour (dim);
         g.setFont (font (11.0f));
@@ -2518,10 +2596,16 @@ void AbbassyEditor::resized()
         autoResetButton.setBounds (a.removeFromTop (24));
         a.removeFromTop (2);
         freezeButton.setBounds (a.removeFromTop (24));
-        // Ideen & Vorschläge: unten links, füllt den Rest der Spalte
-        a.removeFromTop (14);
-        ideaArea = a.withTrimmedBottom (8);
+        // Ideen & Vorschläge: unten links; die Trennlinie darüber lässt sich ziehen (größer = deckt untere Regler ab)
+        ideaFrac = juce::jlimit (0.15f, 0.8f, ideaFrac);
+        const int ideaH = juce::jlimit (110, std::max (110, leftArea.getHeight() - 150), (int) (leftArea.getHeight() * ideaFrac));
+        ideaArea = juce::Rectangle<int> (leftArea.getX() + 14, leftArea.getBottom() - 8 - ideaH, leftArea.getWidth() - 28, ideaH);
+        ideaBackdrop.setBounds (ideaArea);
         ideaList.setBounds (ideaArea.withTrimmedTop (22));
+        splitIdeas.setBounds (ideaArea.getX(), ideaArea.getY() - 12, ideaArea.getWidth(), 12);
+        ideaBackdrop.toFront (false);
+        ideaList.toFront (false);
+        splitIdeas.toFront (false);
     }
 
     // Mitte (Mix / Master)
@@ -2553,7 +2637,6 @@ void AbbassyEditor::resized()
         c.removeFromBottom (10);
         protocolView.setBounds (c.withTrimmedBottom (-46).withTrimmedTop (0));
         adviceList.setBounds (c);
-        splitIdeas.setBounds (0, 0, 0, 0);
     }
 
     for (auto* o : std::initializer_list<juce::Component*> { &refPanel, &voicePanel, &laborPanel, &simPanel })

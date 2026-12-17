@@ -16,6 +16,21 @@ namespace afg
 {
 namespace
 {
+// "Shaker" + Name "Shaker 2" -> nur "Shaker 2"; sonst Rolle + "Name"
+std::string nameWithLabel (int role, const char* label)
+{
+    const std::string rn = roleName (role);
+    if (label == nullptr || label[0] == 0)
+        return rn;
+    const std::string lb = label;
+    if (lb.rfind (rn, 0) == 0)
+        return lb;
+    return rn + " \"" + lb + "\"";
+}
+}
+
+namespace
+{
 float roundTo (float v, float step) { return std::round (v / step) * step; }
 
 std::string signedFmt (float v, int d = 1) { return (v > 0.0f ? "+" : "") + fmt (v, d); }
@@ -81,9 +96,8 @@ std::vector<RoleAgg> aggregate (const std::vector<ChannelInfo>& all)
         a.lufs = dbOf (pl);
         a.lufsL = dbOf (plL);
         for (size_t b = 0; b < pb.size(); ++b) { a.bands[b] = dbOf (pb[b]); a.bandsL[b] = dbOf (pbL[b]); }
-        a.name = roleName (role);
-        if (a.n == 1 && a.main->label[0] != 0)
-            a.name += std::string (" \"") + a.main->label + "\"";
+        a.name = a.n == 1 ? nameWithLabel (role, a.main->label)
+                         : std::string (roleName (role)) + " (" + std::to_string (a.n) + " Kanäle, lautester: " + nameWithLabel (role, a.main->label) + ")";
         out.push_back (a);
     }
     return out;
@@ -476,8 +490,8 @@ void adviseSidechain (Report& rep, const Snapshot& master, const std::vector<Cha
         ++emitted;
 
         const bool voice = p.trig->role == RoleVocal;
-        const std::string trig = roleName (p.trig->role) + std::string (p.trig->label[0] ? std::string (" \"") + p.trig->label + "\"" : "");
-        const std::string tgt = roleName (p.target->role) + std::string (p.target->label[0] ? std::string (" \"") + p.target->label + "\"" : "");
+        const std::string trig = nameWithLabel (p.trig->role, p.trig->label);
+        const std::string tgt = nameWithLabel (p.target->role, p.target->label);
 
         const float ratio = voice ? 2.0f : 4.0f;
         const float attack = voice ? 10.0f : (p.group == 0 ? 3.0f : 5.0f);

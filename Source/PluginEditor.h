@@ -113,6 +113,15 @@ private:
 
 //==============================================================================
 // Dünne Trennlinie zum Ziehen (verändert die Größe der Bereiche daneben)
+// Hintergrund für "Ideen & Vorschläge": deckt bei Bedarf darunterliegende Regler ab (Trennlinie nach oben ziehen)
+class IdeaBackdrop : public juce::Component
+{
+public:
+    IdeaBackdrop() { setOpaque (true); }
+    void paint (juce::Graphics& g) override { if (paintFn) paintFn (g); }
+    std::function<void (juce::Graphics&)> paintFn;
+};
+
 class Splitter : public juce::Component
 {
 public:
@@ -152,7 +161,7 @@ public:
     void paint (juce::Graphics& g) override;
     void mouseUp (const juce::MouseEvent&) override;
 
-    std::function<void()> onDone, onReject;
+    std::function<void()> onDone, onReject, onNear;
     afg::Advice advice;
 
 private:
@@ -160,7 +169,7 @@ private:
     juce::Rectangle<int> infoRect() const;
     void buildLayout (float width);
     juce::TextLayout layout;
-    juce::TextButton doneButton { "Erledigt" }, rejectButton { "Nicht mein Stil" };
+    juce::TextButton doneButton { "Erledigt" }, nearButton { "Nah dran" }, rejectButton { "Nicht mein Stil" };
 };
 
 //==============================================================================
@@ -194,7 +203,7 @@ public:
     void setAdvice (const std::vector<afg::Advice>& list);
     void resized() override;
 
-    std::function<void (const afg::Advice&)> onDone, onReject;
+    std::function<void (const afg::Advice&)> onDone, onReject, onNear;
 
 private:
     struct Content : public juce::Component { void paint (juce::Graphics&) override {} };
@@ -290,6 +299,7 @@ public:
 
     std::function<void (int purpose, int kind)> onAddSongs;
     std::function<void()> onAddPair;
+    std::function<void()> onNewStyle;
     std::function<void()> onAddInstrument;
     std::function<void (int songRow)> onListen;
     std::function<void()> onChanged;
@@ -320,7 +330,7 @@ private:
     juce::TextButton addButton { "Hinzufuegen" }, propsButton { "Eigenschaften..." }, listenButton { "Als B-Referenz laden" }, removeButton { "Entfernen" };
     juce::TextButton addPairButton { "Paar" }, removePairButton { "Entfernen" };
     juce::TextButton addInstButton { "Instrument" }, removeInstButton { "Entfernen" };
-    juce::TextButton notesFolderButton { "Notizen-Ordner zeigen" }, pluginsButton { "Meine Plugins bearbeiten" };
+    juce::TextButton notesFolderButton { "Notizen-Ordner zeigen" }, pluginsButton { "Meine Plugins bearbeiten" }, newStyleButton;
     juce::Rectangle<int> learnedArea;
     int instLabelY = 0;
     bool noteDirty = false;
@@ -409,6 +419,7 @@ private:
     void addCurrentMix();
     void learnReject (const afg::Advice& a);
     void markDone (const afg::Advice& a);
+    void markNear (const afg::Advice& a);
     void undoLog (const AbbassyProcessor::LogEntry& e);
     void showHelp (bool show);
     void showProtocol (bool show);
@@ -451,8 +462,9 @@ private:
     juce::TextButton resetButton;
     juce::TextButton stepBackButton;
     Splitter splitLeft { true }, splitRight { true }, splitIdeas { false };
+    IdeaBackdrop ideaBackdrop;
     int leftW = 262, rightW = 336;      // Breite der Seitenbereiche
-    float ideaFrac = 0.34f;             // Anteil der Ideen-Liste an der rechten Spalte
+    float ideaFrac = 0.34f;             // Anteil von "Ideen & Vorschläge" an der Höhe der linken Spalte
     int dragStartValue = 0;
     juce::ToggleButton freezeButton { "Vorschläge einfrieren" };
 

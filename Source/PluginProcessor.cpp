@@ -488,7 +488,7 @@ bool AbbassyProcessor::isLogged (const juce::String& id) const
 {
     const juce::ScopedLock sl (logLock);
     for (auto& e : log)
-        if (e.id == id)
+        if (e.id == id && e.type != 2)   // "Nah dran" blendet die Karte nicht aus
             return true;
     return false;
 }
@@ -620,6 +620,7 @@ void AbbassyProcessor::getStateInformation (juce::MemoryBlock& destData)
             x->setAttribute ("track", e.track);
             x->setAttribute ("action", e.action);
             x->setAttribute ("type", e.type);
+            x->setAttribute ("reason", e.reason);
             x->setAttribute ("lo", e.bandLo);
             x->setAttribute ("hi", e.bandHi);
             x->setAttribute ("boost", (double) e.boost);
@@ -670,6 +671,7 @@ void AbbassyProcessor::setStateInformation (const void* data, int sizeInBytes)
             e.track = x->getStringAttribute ("track");
             e.action = x->getStringAttribute ("action");
             e.type = x->getIntAttribute ("type", 0);
+            e.reason = x->getStringAttribute ("reason");
             e.bandLo = x->getIntAttribute ("lo", -1);
             e.bandHi = x->getIntAttribute ("hi", -1);
             e.boost = (float) x->getDoubleAttribute ("boost", 0.0);

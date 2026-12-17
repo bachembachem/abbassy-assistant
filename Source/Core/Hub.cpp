@@ -1,10 +1,12 @@
 #include "Hub.h"
+#include "Roles.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 
 #if defined(_WIN32)
  #define WIN32_LEAN_AND_MEAN
@@ -184,6 +186,25 @@ std::vector<ChannelInfo> Hub::readAll (int64_t maxAgeMs)
         copy.label[kLabelChars - 1] = 0;
         copy.slot = i;
         out.push_back (copy);
+    }
+    // Kanäle ohne Namen bekommen eine Nummer je Rolle ("Shaker 2"), damit jeder auf den Karten erkennbar ist.
+    {
+        int total[64] = {}, seen[64] = {};
+        for (auto& c : out)
+            if (c.role >= 0 && c.role < 64) ++total[c.role];
+        for (auto& c : out)
+        {
+            if (c.role < 0 || c.role >= 64)
+                continue;
+            const int k = ++seen[c.role];
+            if (c.label[0] == 0)
+            {
+                if (total[c.role] > 1)
+                    std::snprintf (c.label, kLabelChars, "%s %d", roleName (c.role), k);
+                else
+                    std::snprintf (c.label, kLabelChars, "%s", roleName (c.role));
+            }
+        }
     }
     return out;
 }

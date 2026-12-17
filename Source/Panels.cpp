@@ -245,8 +245,10 @@ ReferencesPanel::ReferencesPanel (AbbassyProcessor& p) : proc (p)
     note.onTextChange = [this] { noteDirty = true; noteChanged = juce::Time::getMillisecondCounterHiRes(); };
     note.onFocusLost = [this] { flushNote(); };
     for (auto* b : { &addButton, &propsButton, &listenButton, &removeButton, &addPairButton, &removePairButton, &addInstButton,
-                     &removeInstButton, &notesFolderButton, &pluginsButton })
+                     &removeInstButton, &notesFolderButton, &pluginsButton, &newStyleButton })
         addAndMakeVisible (b);
+    newStyleButton.setButtonText (U ("+ Neuer Stil"));
+    newStyleButton.onClick = [this] { if (onNewStyle) onNewStyle(); };
 
     addButton.setButtonText (U ("Hinzufügen..."));
     addPairButton.setButtonText (U ("Paar hinzufügen..."));
@@ -482,11 +484,11 @@ void ReferencesPanel::paint (juce::Graphics& g)
     const auto* pr = profile();
     const auto name = pr != nullptr ? utf8s (pr->name) : juce::String();
     title ({ x0, 10, colW, 70 }, U ("NOTIZ ZUM STIL: ") + name.toUpperCase(),
-           U ("Frei aufschreiben, was bei diesem Stil wichtig ist. Wird automatisch gespeichert, auch als lesbare Datei für Obsidian."));
+           U ("Nur für dich: wird gespeichert (auch als lesbare Datei für Obsidian), aber vom Assistant nicht ausgewertet. Gilt für diesen Stil in jedem FL-Projekt."));
     title ({ x0 + colW + 16, 10, colW, 70 }, U ("REFERENZSONGS"),
-           U ("Zweck: Gesamt, Beat oder Stimme. Art: Mix oder Mastering. Rechtsklick auf einen Song öffnet die Eigenschaften."));
+           U ("Gilt je Stil, nicht je Projekt. Das nutzt der Assistant: Zielkurve, Lautheit, Dynamik, Breite. Rechtsklick = Zweck (Gesamt, Beat, Stimme) und Art (Mix, Mastering)."));
     title ({ x0 + 2 * (colW + 16), 10, colW, 70 }, U ("VORHER / NACHHER"),
-           U ("Dein eigener Mix und die fertige Fassung vom Ingenieur. Daraus lernt der Assistant."));
+           U ("Gilt je Stil. Das nutzt der Assistant: wie der Ingenieur Pegel, Bass, Höhen und Breite verändert hat. Dein Mix = vorher, fertige Fassung = nachher."));
     g.setColour (dim);
     g.setFont (font (11.5f, true));
     g.drawText (U ("INSTRUMENTE AUS REFERENZEN (z. B. das Klavier aus einem Referenzsong)"), x0 + 2 * (colW + 16), instLabelY, colW, 22, juce::Justification::centredLeft);
@@ -505,6 +507,7 @@ void ReferencesPanel::paint (juce::Graphics& g)
 
 void ReferencesPanel::resized()
 {
+    newStyleButton.setBounds (getWidth() - 16 - 120, 6, 120, 24);
     auto r = getLocalBounds().reduced (16, 0);
     const int colW = (getWidth() - 3 * 16) / 3;
     auto c1 = r.removeFromLeft (colW);
